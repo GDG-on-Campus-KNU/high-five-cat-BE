@@ -1,0 +1,24 @@
+import pytest
+
+from src.modules.area import area_check_location
+
+
+@pytest.mark.parametrize(
+    ("latitude", "longitude", "expected_location_id"),
+    [
+        pytest.param(35.89045575, 128.612157, 1, id="main-building"),
+        pytest.param(35.8879853, 128.606702, 85, id="athletic-field"),
+        pytest.param(35.88847835, 128.61646, 116, id="east-gate"),
+
+        # 본관을 포함한 세 구역이 공유하는 꼭짓점
+        pytest.param(35.8905974, 128.6115284, 1, id="shared-boundary"),
+
+        # 대강당의 경계 상자 안에 있지만 어느 구역에도 속하지 않는 좌표
+        pytest.param(35.8931, 128.61, None, id="outside-polygon-within-bounds"),
+        pytest.param(0.0, 0.0, None, id="outside-campus"),
+    ],
+)
+def test_area_check_location(
+    latitude: float, longitude: float, expected_location_id: int | None
+):
+    assert area_check_location(latitude, longitude) == expected_location_id
