@@ -3,3 +3,8 @@
 /data
 
 *.pyc
+skills-lock.json
+/.agents
+/.claude
+/.verify
+/.hypothesis
