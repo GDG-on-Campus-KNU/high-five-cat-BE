@@ -11,7 +11,10 @@ async def main_lifespan(_app: FastAPI):
     if not db.db_init():
         raise RuntimeError("Failed to initialize database")
 
-    db.db_verify_reference_ids(area.area_location_ids())
+    location_ids = {
+        feature["properties"]["locationId"] for feature in area.area_list()["features"]
+    }
+    db.db_verify_reference_ids(location_ids)
 
     yield
 
