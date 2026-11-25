@@ -1,6 +1,6 @@
 import logging
 from io import BytesIO
-from pathlib import Path, PurePath
+from pathlib import PurePath
 from typing import BinaryIO
 from uuid import uuid4
 
@@ -63,9 +63,9 @@ def image_to_srgb(image: Image.Image) -> Image.Image:
     return image.convert("RGB")
 
 
-def image_save(data: bytes, cat_name: str) -> str | None:
-    """Write data to IMAGE_DIR/<cat_name>/<uuid>.jpg and return that path relative to IMAGE_DIR."""
-    relative_path = (Path(cat_name) / f"{uuid4()}.jpg").as_posix()
+def image_save(data: bytes) -> str | None:
+    """Write data to IMAGE_DIR/<uuid>.jpg and return that path relative to IMAGE_DIR."""
+    relative_path = f"{uuid4()}.jpg"
     path = IMAGE_DIR / relative_path
 
     created = False

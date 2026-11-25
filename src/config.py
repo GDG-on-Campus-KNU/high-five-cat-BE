@@ -5,7 +5,7 @@ from pathlib import Path
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 DATA_DIR = Path(environ.get("CAT_DATA_DIR", PROJECT_DIR / "data"))
 DB_PATH = DATA_DIR / "cat.sqlite3"
-# Normalized uploads live at IMAGE_DIR/<cat name>/<uuid>.jpg; the db stores the path relative to IMAGE_DIR.
+# Normalized uploads live at IMAGE_DIR/<uuid>.jpg; the db stores the path relative to IMAGE_DIR.
 IMAGE_DIR = Path(environ.get("CAT_IMAGE_DIR", PROJECT_DIR / "512"))
 IMAGE_SIZE = 512
 # Uploads whose client-reported GPS error radius (meters) exceeds this are rejected.

@@ -79,9 +79,7 @@ def image_upload(
             content={"code": StatusCode.RECOGNITION_FAILED.value},
         )
 
-    # TODO: use the cat name returned by the external AI recognition API once it is connected.
-    cat_name = "unknown"
-    image_path = image.image_save(normalized, cat_name)
+    image_path = image.image_save(normalized)
     if image_path is None:
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
