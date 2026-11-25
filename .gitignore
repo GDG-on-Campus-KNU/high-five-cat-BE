@@ -1,6 +1,7 @@
 /__pycache__
 /.venv
 /data
+/512
 
 *.pyc
 skills-lock.json
