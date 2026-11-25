@@ -22,7 +22,7 @@ IMAGE_SRGB_PROFILE = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB"))
 
 def image_normalize(source: BinaryIO, filename: str | None) -> bytes | None:
     """Decode an uploaded .jpg/.jpeg/.heic file and re-encode it as a metadata-free sRGB JPEG,
-    scaled to fit IMAGE_SIZE x IMAGE_SIZE with black padding filling the rest.
+    center-cropped to a square and shrunk to IMAGE_SIZE x IMAGE_SIZE if larger (never enlarged).
 
     Returns None when the extension is not allowed or the content is not a decodable image of that type.
     """
@@ -35,7 +35,8 @@ def image_normalize(source: BinaryIO, filename: str | None) -> bytes | None:
             # Apply the EXIF orientation to the pixels before the EXIF block is dropped.
             oriented = ImageOps.exif_transpose(original)
             rgb = image_to_srgb(oriented)
-            square = ImageOps.pad(rgb, (IMAGE_SIZE, IMAGE_SIZE), Image.Resampling.LANCZOS, color=(0, 0, 0))
+            side = min(*rgb.size, IMAGE_SIZE)
+            square = ImageOps.fit(rgb, (side, side), Image.Resampling.LANCZOS)
             # A fresh image carries pixels only: no EXIF (GPS, device), XMP, ICC profile or comments.
             clean = Image.frombytes("RGB", square.size, square.tobytes())
 

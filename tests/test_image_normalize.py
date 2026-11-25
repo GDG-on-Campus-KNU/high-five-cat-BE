@@ -65,13 +65,12 @@ def test_jpeg_metadata_is_removed_and_orientation_applied():
     data = image_normalize(BytesIO(jpeg_with_metadata()), "IMG_0001.jpg")
 
     result = assert_clean_jpeg(data)
-    assert result.size == (512, 512)
-    # Rotated to portrait by the EXIF orientation before it was dropped, then padded left and right.
-    red, _, blue = result.getpixel((256, 128))  # the red left half is now on top
+    # Rotated to 20x40 portrait by the EXIF orientation before it was dropped, then center-cropped.
+    assert result.size == (20, 20)
+    red, _, blue = result.getpixel((10, 3))  # the red left half is now on top
     assert red > 200 and blue < 60
-    red, _, blue = result.getpixel((256, 384))
+    red, _, blue = result.getpixel((10, 16))
     assert blue > 200 and red < 60
-    assert max(result.getpixel((10, 256))) < 30  # black padding
 
 
 @pytest.mark.parametrize("filename", ["IMG_0002.HEIC", "img_0002.heic"])
@@ -79,8 +78,25 @@ def test_heic_becomes_jpeg_without_metadata(filename):
     data = image_normalize(BytesIO(heic_with_metadata()), filename)
 
     result = assert_clean_jpeg(data)
-    assert result.size == (512, 512)
-    assert max(result.getpixel((256, 10))) < 30  # landscape: black padding above
+    assert result.size == (20, 20)  # 40x20 center-cropped, not enlarged
+
+
+@pytest.mark.parametrize(
+    ("size", "expected"),
+    [
+        ((1000, 800), (512, 512)),  # larger: cropped to 800x800, shrunk
+        ((600, 2000), (512, 512)),
+        ((512, 700), (512, 512)),  # crop alone reaches 512
+        ((300, 200), (200, 200)),  # smaller: cropped only, never enlarged
+        ((100, 100), (100, 100)),
+    ],
+)
+def test_output_is_square_and_at_most_512(size, expected):
+    out = BytesIO()
+    Image.new("RGB", size, (200, 100, 50)).save(out, format="JPEG")
+
+    result = assert_clean_jpeg(image_normalize(BytesIO(out.getvalue()), "photo.jpg"))
+    assert result.size == expected
 
 
 @pytest.mark.parametrize("filename", ["photo.JPG", "photo.jpeg", "photo.JPEG"])
