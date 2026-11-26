@@ -4,7 +4,7 @@ from fastapi import APIRouter, File, Form, Response, UploadFile, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
-from ..config import StatusCode
+from ..config import GPS_ACCURACY_THRESHOLD, StatusCode
 from ..modules import area, db, image, recognition
 
 router = APIRouter(prefix="/image")
@@ -14,7 +14,8 @@ UINT32_MAX = 2 ** 32 - 1
 class ImageUploadMetadata(BaseModel):
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
-    captured_at: int = Field(default=0, alias="capturedAt", ge=0, le=UINT32_MAX)
+    accuracy: float = Field(ge=0)
+    captured_at: int = Field(alias="capturedAt", ge=0, le=UINT32_MAX)
 
 
 def image_parse_metadata(metadata: str) -> ImageUploadMetadata | None:
@@ -52,6 +53,19 @@ def image_upload(
             content={"code": StatusCode.INVALID_UPLOAD.value},
         )
 
+    if parsed.accuracy > GPS_ACCURACY_THRESHOLD:
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            content={"code": StatusCode.GPS_INACCURATE.value},
+        )
+
+    normalized = image.image_normalize(upload.file, upload.filename)
+    if normalized is None:
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            content={"code": StatusCode.INVALID_UPLOAD.value},
+        )
+
     location_id = area.area_check_location(parsed.latitude, parsed.longitude)
     if location_id is None:
         return JSONResponse(
@@ -65,7 +79,7 @@ def image_upload(
             content={"code": StatusCode.RECOGNITION_FAILED.value},
         )
 
-    image_path = image.image_save(upload.file)
+    image_path = image.image_save(normalized)
     if image_path is None:
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
