@@ -8,6 +8,7 @@ dependencies = [
     "pillow-heif>=1.8.1",
     "python-multipart>=0.0.34",
     "shapely>=2.2.0",
+    "sqlalchemy>=2.1.9",
     "uvicorn>=0.54.0",
 ]
 
