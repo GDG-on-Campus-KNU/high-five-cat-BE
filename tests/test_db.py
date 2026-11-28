@@ -3,7 +3,6 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import update
-from sqlalchemy.exc import IntegrityError
 
 from src.config import StatusCode
 from src.modules import db
@@ -94,15 +93,15 @@ def test_double_signup_returns_existing_user():
 # ── 사진 ───────────────────────────────────────────────
 
 
-def test_save_image_sets_review_status_from_cat_id():
+def test_save_image_known_and_unknown_cat():
     user = make_user()
-    matched = make_image(user, cat_id=3, ai_score=0.92)
-    pending = make_image(user, cat_id=None, ai_score=0.31)
+    known = make_image(user, cat_id=3, ai_score=0.92)
+    unknown = make_image(user, cat_id=None, ai_score=0.31)
 
-    assert (matched.review_status, matched.cat_id) == (db.REVIEW_MATCHED, 3)
-    assert (pending.review_status, pending.cat_id) == (db.REVIEW_PENDING, None)
-    assert pending.ai_score == pytest.approx(0.31)
-    assert matched.uploaded_at > 0
+    assert known.cat_id == 3
+    assert unknown.cat_id is None
+    assert unknown.ai_score == pytest.approx(0.31)
+    assert known.uploaded_at > 0
 
 
 def test_save_image_requires_existing_user():
@@ -123,20 +122,6 @@ def test_save_image_rejects_duplicate_file_name():
     )
 
 
-def test_matched_without_cat_id_violates_check():
-    user = make_user()
-    with pytest.raises(IntegrityError), db._session() as session, session.begin():
-        session.add(
-            db.Image(
-                user_id=user.id,
-                location_id=1,
-                file_name="bad.jpg",
-                cat_id=None,
-                review_status=db.REVIEW_MATCHED,
-            )
-        )
-
-
 def test_dex_groups_my_matched_images_by_cat():
     me = make_user("sub-a", "나야")
     other = make_user("sub-b", "남이")
@@ -144,7 +129,7 @@ def test_dex_groups_my_matched_images_by_cat():
     first = make_image(me, cat_id=1)
     second = make_image(me, cat_id=1)
     make_image(me, cat_id=2)
-    make_image(me, cat_id=None)  # pending은 도감에 안 들어간다
+    make_image(me, cat_id=None)  # 모르는 고양이는 도감에 안 들어간다
     make_image(other, cat_id=3)  # 남의 사진도 안 들어간다
     set_uploaded_at(first.id, 1000)
     set_uploaded_at(second.id, 2000)
@@ -174,47 +159,16 @@ def test_recent_images_for_map():
     stale = make_image(me, cat_id=1)
     fresh = make_image(other, cat_id=2)
     unknown = make_image(me, cat_id=None)
-    rejected = make_image(me, cat_id=None)
-    assert db.db_review_image(rejected.id, None)
 
     set_uploaded_at(stale.id, 1000)
     set_uploaded_at(fresh.id, 5000)
     set_uploaded_at(unknown.id, 4000)
-    set_uploaded_at(rejected.id, 4500)
 
     recent = db.db_list_recent_images(since=2000)
     assert [(image.id, nickname) for image, nickname in recent] == [
         (fresh.id, "남이"),
         (unknown.id, "나야"),
     ]
-
-
-# ── 운영자 검토 ────────────────────────────────────────
-
-
-def test_review_pending_image():
-    user = make_user()
-    to_match = make_image(user, cat_id=None)
-    to_reject = make_image(user, cat_id=None)
-    make_image(user, cat_id=1)
-
-    assert [image.id for image in db.db_list_pending_images()] == [to_match.id, to_reject.id]
-
-    assert db.db_review_image(to_match.id, 7)
-    assert db.db_review_image(to_reject.id, None)
-    assert db.db_list_pending_images() == []
-
-    matched = db.db_get_image(to_match.id)
-    rejected = db.db_get_image(to_reject.id)
-    assert (matched.review_status, matched.cat_id) == (db.REVIEW_MATCHED, 7)
-    assert (rejected.review_status, rejected.cat_id) == (db.REVIEW_REJECTED, None)
-
-
-def test_review_only_pending_images():
-    user = make_user()
-    matched = make_image(user, cat_id=1)
-    assert not db.db_review_image(matched.id, 2)
-    assert not db.db_review_image(999, 2)
 
 
 # ── 정합성 검사 ────────────────────────────────────────
