@@ -2,12 +2,15 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from .api.auth import UnauthorizedError, auth_unauthorized_handler
 from .api.router import router
-from .modules import area, db
+from .modules import area, auth, db
 
 
 @asynccontextmanager
 async def main_lifespan(_app: FastAPI):
+    auth.auth_check_config()
+
     if not db.db_init():
         raise RuntimeError("Failed to initialize database")
 
@@ -20,4 +23,5 @@ async def main_lifespan(_app: FastAPI):
 
 
 app = FastAPI(lifespan=main_lifespan)
-app.include_router(router)
+app.add_exception_handler(UnauthorizedError, auth_unauthorized_handler)
+app.include_routerder(router)
