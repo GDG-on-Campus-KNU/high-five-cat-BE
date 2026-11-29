@@ -1,13 +1,19 @@
 import json
 from io import BytesIO
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
+from mocks import ai_server
+from src.api import image as image_api
 from src.config import StatusCode
 from src.main import app
-from src.modules import auth, db, image
+from src.modules import auth, db, image, recognition
+
+ANIMAL_IDS = frozenset({7, 8, 9})
+MIN_PROBABILITY = 0.8
 
 
 @pytest.fixture
@@ -18,8 +24,26 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(image, "IMAGE_DIR", tmp_path / "512")
     monkeypatch.setattr(auth, "AUTH_SECRET", "test-auth-secret-" + "x" * 32)
     monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", "test-client")
-    with TestClient(app) as client:
+    monkeypatch.setattr(recognition, "AI_BASE_URL", "http://127.0.0.1:8001")
+    monkeypatch.setattr(recognition, "AI_SERVICE_TOKEN", "ai-token")
+    monkeypatch.setattr(recognition, "AI_ANIMAL_IDS", ANIMAL_IDS)
+    monkeypatch.setattr(image_api, "AI_MIN_PROBABILITY", MIN_PROBABILITY)
+    monkeypatch.setattr(ai_server, "AI_SERVICE_TOKEN", "ai-token")
+    monkeypatch.setattr(ai_server, "AI_ANIMAL_IDS", ANIMAL_IDS)
+    monkeypatch.setattr(ai_server, "AI_MIN_PROBABILITY", MIN_PROBABILITY)
+
+    with TestClient(ai_server.app) as fake_ai, TestClient(app) as client:
+        def post_to_ai(url, *, content, headers, timeout, trust_env):
+            return fake_ai.post(str(url), content=content, headers=headers)
+
+        monkeypatch.setattr(recognition.httpx2, "post", post_to_ai)
         yield client
+
+
+@pytest.fixture
+def headers(client):
+    user = db.db_create_user("google-sub", "cat@knu.ac.kr", "테스트")
+    return {"Authorization": f"Bearer {auth.auth_create_access_token(user.id)}"}
 
 
 def upload(client, headers=None):
@@ -33,7 +57,8 @@ def upload(client, headers=None):
     )
 
 
-def test_authenticated_upload_is_immediately_listed_and_readable(client):
+def test_authenticated_upload_saves_fake_ai_result_and_is_readable(client, monkeypatch):
+    monkeypatch.setattr(ai_server, "uniform", lambda lower, upper: lower)
     response = upload(client)
     assert (response.status_code, response.json()) == (401, {"code": StatusCode.UNAUTHORIZED})
     assert client.get("/api/v1/image/list").json() == []
@@ -49,8 +74,8 @@ def test_authenticated_upload_is_immediately_listed_and_readable(client):
     assert len(items) == 1
     row = db.db_get_image(items[0]["id"])
     assert row.user_id == signup["user"]["id"]
-    assert row.cat_id is None
-    assert row.ai_score is None
+    assert row.cat_id in ANIMAL_IDS
+    assert row.ai_score == MIN_PROBABILITY
     assert items == [{"id": row.id, "uploadedAt": row.uploaded_at, "locationId": 1}]
 
     response = client.get(f"/api/v1/image/content/{row.id}")
@@ -60,13 +85,52 @@ def test_authenticated_upload_is_immediately_listed_and_readable(client):
         assert (photo.format, photo.size) == ("JPEG", (20, 20))
 
 
-def test_upload_cleans_up_the_file_when_saving_metadata_fails(client, monkeypatch):
-    user = db.db_create_user("google-sub", "cat@knu.ac.kr", "테스트")
-    headers = {"Authorization": f"Bearer {auth.auth_create_access_token(user.id)}"}
+def test_upload_cleans_up_the_file_when_saving_metadata_fails(client, headers, monkeypatch):
     monkeypatch.setattr(db, "db_save_image", lambda **kwargs: None)
 
     response = upload(client, headers)
 
     assert (response.status_code, response.json()) == (500, {"code": StatusCode.DATABASE_SAVE_FAILED})
     assert list(image.IMAGE_DIR.glob("*.jpg")) == []
+    assert client.get("/api/v1/image/list").json() == []
+
+
+@pytest.mark.parametrize(
+    ("upstream_status", "animal_id", "probability", "expected_status"),
+    [
+        (200, 7, 0.79, 422),
+        (200, None, None, 422),
+        (200, None, 0.95, 502),
+        (200, 99, 0.95, 502),
+        (200, 7, "0.95", 502),
+        (503, None, None, 502),
+    ],
+)
+def test_upload_rejects_ai_result_before_saving(
+    client, headers, monkeypatch, upstream_status, animal_id, probability, expected_status
+):
+    def post(*args, **kwargs):
+        return httpx2.Response(
+            upstream_status, json={"code": 0, "animalId": animal_id, "probability": probability}
+        )
+
+    monkeypatch.setattr(recognition.httpx2, "post", post)
+    response = upload(client, headers)
+
+    assert (response.status_code, response.json()) == (expected_status, {"code": StatusCode.RECOGNITION_FAILED})
+    assert not image.IMAGE_DIR.exists()
+    assert client.get("/api/v1/image/list").json() == []
+
+
+def test_upload_does_not_save_after_ai_timeout(client, headers, monkeypatch):
+    def post(url, *, timeout, **kwargs):
+        assert timeout == 0.01
+        raise httpx2.ReadTimeout("Test AI timed out")
+
+    monkeypatch.setattr(recognition.httpx2, "post", post)
+    monkeypatch.setattr(recognition, "AI_TIMEOUT_SECONDS", 0.01)
+    response = upload(client, headers)
+
+    assert (response.status_code, response.json()) == (502, {"code": StatusCode.RECOGNITION_FAILED})
+    assert not image.IMAGE_DIR.exists()
     assert client.get("/api/v1/image/list").json() == []

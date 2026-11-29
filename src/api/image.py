@@ -4,7 +4,7 @@ from fastapi import APIRouter, File, Form, Response, UploadFile, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
-from ..config import GPS_ACCURACY_THRESHOLD, StatusCode
+from ..config import AI_MIN_PROBABILITY, GPS_ACCURACY_THRESHOLD, StatusCode
 from ..modules import area, db, image, recognition
 from .auth import CurrentUser
 
@@ -74,9 +74,20 @@ def image_upload(
             content={"code": StatusCode.LOCATION_CHECK_FAILED.value},
         )
 
-    if not recognition.recognition_identify():
+    result = recognition.recognition_identify(normalized)
+    if result is None:
         return JSONResponse(
             status_code=status.HTTP_502_BAD_GATEWAY,
+            content={"code": StatusCode.RECOGNITION_FAILED.value},
+        )
+
+    if (
+        result.animal_id is None
+        or result.probability is None
+        or result.probability < AI_MIN_PROBABILITY
+    ):
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={"code": StatusCode.RECOGNITION_FAILED.value},
         )
 
@@ -91,8 +102,8 @@ def image_upload(
         user_id=user.id,
         location_id=location_id,
         file_name=image_path,
-        cat_id=None,
-        ai_score=None,
+        cat_id=result.animal_id,
+        ai_score=result.probability,
         uploaded_at=uploaded_at,
     ) is None:
         image.image_delete(image_path)
