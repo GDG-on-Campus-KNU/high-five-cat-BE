@@ -10,6 +10,11 @@ IMAGE_DIR = Path(environ.get("CAT_IMAGE_DIR", PROJECT_DIR / "512"))
 IMAGE_SIZE = 512
 # Uploads whose client-reported GPS error radius (meters) exceeds this are rejected.
 GPS_ACCURACY_THRESHOLD = 10.0
+GOOGLE_CLIENT_ID = environ.get("GOOGLE_CLIENT_ID", "")
+ALLOWED_EMAIL_DOMAIN = "knu.ac.kr"
+AUTH_SECRET = environ.get("CAT_AUTH_SECRET", "")
+ACCESS_TOKEN_TTL = 60 * 60 * 24 * 7  
+SIGNUP_TOKEN_TTL = 60 * 10  
 
 
 class StatusCode(IntEnum):
@@ -26,3 +31,8 @@ class StatusCode(IntEnum):
     IMAGE_READ_FAILED = 10
     NICKNAME_DUPLICATED = 11
     INVALID_NICKNAME = 12
+    INVALID_GOOGLE_TOKEN = 13
+    GOOGLE_AUTH_FAILED = 14
+    EMAIL_NOT_ALLOWED = 15
+    INVALID_SIGNUP_TOKEN = 16
+    UNAUTHORIZED = 17
