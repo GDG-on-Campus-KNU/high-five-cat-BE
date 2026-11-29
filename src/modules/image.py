@@ -97,8 +97,8 @@ def image_delete(relative_path: str) -> bool:
     return True
 
 
-def image_content(image_id: int) -> bytes | StatusCode:
-    relative_path = db.db_get_image_path(image_id)
+def image_content(image_id: int, *, since: int) -> bytes | StatusCode:
+    relative_path = db.db_get_image_path(image_id, since=since)
     if relative_path is None:
         return StatusCode.IMAGE_NOT_FOUND
 

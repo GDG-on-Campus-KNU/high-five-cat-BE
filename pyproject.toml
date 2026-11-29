@@ -5,6 +5,7 @@ requires-python = ">=3.14"
 dependencies = [
     "fastapi>=0.165.0",
     "google-auth[requests]>=2.63.1",
+    "httpx2>=2.0.0",
     "pillow>=13.0.0",
     "pillow-heif>=1.8.1",
     "pyjwt>=2.15.1",
@@ -16,6 +17,5 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "httpx2>=2.0.0",
     "pytest>=9.2.0",
 ]

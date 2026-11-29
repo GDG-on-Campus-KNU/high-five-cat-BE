@@ -1,21 +1,21 @@
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, Response, UploadFile, status
+from fastapi import APIRouter, File, Form, Request, Response, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
-from ..config import GPS_ACCURACY_THRESHOLD, StatusCode
+from ..config import AI_MIN_PROBABILITY, GPS_ACCURACY_THRESHOLD, RECENT_IMAGE_WINDOW_SECONDS, StatusCode
 from ..modules import area, db, image, recognition
+from .auth import CurrentUser
 
 router = APIRouter(prefix="/image")
-UINT32_MAX = 2 ** 32 - 1
 
 
 class ImageUploadMetadata(BaseModel):
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     accuracy: float = Field(ge=0)
-    captured_at: int = Field(alias="capturedAt", ge=0, le=UINT32_MAX)
 
 
 def image_parse_metadata(metadata: str) -> ImageUploadMetadata | None:
@@ -27,8 +27,11 @@ def image_parse_metadata(metadata: str) -> ImageUploadMetadata | None:
 
 
 @router.get("/list")
-def image_list():
-    rows = db.db_list_images()
+async def image_list(request: Request):
+    async with request.app.state.image_list_slots:
+        rows = await run_in_threadpool(
+            db.db_list_images, since=db.now() - RECENT_IMAGE_WINDOW_SECONDS
+        )
     if rows is None:
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -36,16 +39,19 @@ def image_list():
         )
 
     return [
-        {"id": image_id, "capturedAt": captured_at, "locationId": location_id}
-        for image_id, captured_at, location_id in rows
+        {"id": image_id, "uploadedAt": uploaded_at, "locationId": location_id}
+        for image_id, uploaded_at, location_id in rows
     ]
 
 
 @router.post("/upload")
-def image_upload(
+async def image_upload(
+    request: Request,
+    user: CurrentUser,
     metadata: Annotated[str, Form()] = "",
     upload: Annotated[UploadFile | None, File(alias="image")] = None,
 ):
+    uploaded_at = db.now()
     parsed = image_parse_metadata(metadata)
     if parsed is None or upload is None:
         return JSONResponse(
@@ -59,7 +65,9 @@ def image_upload(
             content={"code": StatusCode.GPS_INACCURATE.value},
         )
 
-    normalized = image.image_normalize(upload.file, upload.filename)
+    async with request.app.state.image_normalization_slots:
+        normalized = await run_in_threadpool(image.image_normalize, upload.file, upload.filename)
+    await upload.close()
     if normalized is None:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -73,27 +81,60 @@ def image_upload(
             content={"code": StatusCode.LOCATION_CHECK_FAILED.value},
         )
 
-    if not recognition.recognition_identify():
+    result = await recognition.recognition_identify(request.app.state.ai_client, normalized)
+    if result is None:
         return JSONResponse(
             status_code=status.HTTP_502_BAD_GATEWAY,
             content={"code": StatusCode.RECOGNITION_FAILED.value},
         )
 
+    if (
+        result.animal_id is None
+        or result.probability is None
+        or result.probability < AI_MIN_PROBABILITY
+    ):
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            content={"code": StatusCode.RECOGNITION_FAILED.value},
+        )
+
+    async with request.app.state.image_save_slots:
+        code = await run_in_threadpool(
+            _image_save_upload,
+            normalized,
+            user_id=user.id,
+            location_id=location_id,
+            cat_id=result.animal_id,
+            ai_score=result.probability,
+            uploaded_at=uploaded_at,
+        )
+    if code != StatusCode.SUCCESS:
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"code": code.value},
+        )
+    return {"code": code.value}
+
+
+def _image_save_upload(
+    normalized: bytes, *, user_id: int, location_id: int, cat_id: int, ai_score: float, uploaded_at: int
+) -> StatusCode:
     image_path = image.image_save(normalized)
     if image_path is None:
-        return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"code": StatusCode.IMAGE_SAVE_FAILED.value},
-        )
+        return StatusCode.IMAGE_SAVE_FAILED
 
-    if not db.db_save_image(location_id, image_path, parsed.captured_at):
+    if db.db_save_image(
+        user_id=user_id,
+        location_id=location_id,
+        file_name=image_path,
+        cat_id=cat_id,
+        ai_score=ai_score,
+        uploaded_at=uploaded_at,
+    ) is None:
         image.image_delete(image_path)
-        return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"code": StatusCode.DATABASE_SAVE_FAILED.value},
-        )
+        return StatusCode.DATABASE_SAVE_FAILED
 
-    return {"code": StatusCode.SUCCESS.value}
+    return StatusCode.SUCCESS
 
 
 @router.get("/content/{id}", response_class=Response)
@@ -110,7 +151,7 @@ def image_content(id: str):
             content={"code": StatusCode.INVALID_IMAGE_ID.value},
         )
 
-    result = image.image_content(image_id)
+    result = image.image_content(image_id, since=db.now() - RECENT_IMAGE_WINDOW_SECONDS)
     if isinstance(result, StatusCode):
         return JSONResponse(
             status_code=status.HTTP_404_NOT_FOUND,

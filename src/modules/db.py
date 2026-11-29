@@ -185,6 +185,7 @@ def db_save_image(
     file_name: str,
     cat_id: int | None,
     ai_score: float | None,
+    uploaded_at: int | None = None,
 ) -> Image | None:
     image = Image(
         user_id=user_id,
@@ -192,6 +193,7 @@ def db_save_image(
         file_name=file_name,
         cat_id=cat_id,
         ai_score=ai_score,
+        uploaded_at=uploaded_at if uploaded_at is not None else now(),
     )
     try:
         with _session() as session, session.begin():
@@ -207,6 +209,36 @@ def db_save_image(
 def db_get_image(image_id: int) -> Image | None:
     with _session() as session:
         return session.get(Image, image_id)
+
+
+def db_list_images(*, since: int) -> list[tuple[int, int, int]] | None:
+    stmt = (
+        select(Image.id, Image.uploaded_at, Image.location_id)
+        .where(Image.uploaded_at >= since)
+        .order_by(Image.uploaded_at.desc(), Image.id.desc())
+    )
+    try:
+        with _session() as session:
+            return [
+                (image_id, uploaded_at, location_id)
+                for image_id, uploaded_at, location_id in session.execute(stmt)
+            ]
+    except SQLAlchemyError:
+        logger.exception("Failed to list images")
+        return None
+
+
+def db_get_image_path(image_id: int, *, since: int) -> str | StatusCode | None:
+    if image_id > 2 ** 63 - 1:
+        return None
+
+    stmt = select(Image.file_name).where(Image.id == image_id, Image.uploaded_at >= since)
+    try:
+        with _session() as session:
+            return session.scalar(stmt)
+    except SQLAlchemyError:
+        logger.exception("Failed to look up image path")
+        return StatusCode.DATABASE_READ_FAILED
 
 
 def db_list_dex(user_id: int) -> dict[int, tuple[int, int]]:
