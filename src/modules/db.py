@@ -23,11 +23,6 @@ from ..config import DB_PATH, StatusCode
 
 logger = logging.getLogger(__name__)
 
-REVIEW_MATCHED = "matched"  # AI가 등록된 고양이로 판별 (cat_id 있음)
-REVIEW_PENDING = "pending"  # AI 점수가 낮아 운영자 확인 대기 (cat_id 없음)
-REVIEW_REJECTED = "rejected"  # 운영자가 확인 후 등록하지 않기로 함 (cat_id 없음)
-
-
 def now() -> int:
     return int(time.time())
 
@@ -65,10 +60,9 @@ class Image(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id")) #로그인한 유저만 업로드 가능 -> users.id 항상존재
-    cat_id: Mapped[int | None]
-    review_status: Mapped[str]
+    cat_id: Mapped[int | None]  # None이면 AI가 모르는 고양이로 판별
     # 모르는 고양이 기준값을 정할 근거로 사용
-    # 맞힌 사진의 점수 분포도 봐야 하므로 pending 테이블뿐 아니라 모든 사진에 필요하다고 판단
+    # 맞힌 사진의 점수 분포도 봐야 하므로 모든 사진에 저장
     ai_score: Mapped[float | None]
 
     location_id: Mapped[int]
@@ -76,14 +70,6 @@ class Image(Base):
     uploaded_at: Mapped[int] = mapped_column(default=now)
 
     __table_args__ = (
-        CheckConstraint(
-            f"review_status IN ('{REVIEW_MATCHED}', '{REVIEW_PENDING}', '{REVIEW_REJECTED}')",
-            name="ck_images_review_status",
-        ),
-        CheckConstraint(
-            f"(review_status = '{REVIEW_MATCHED}') = (cat_id IS NOT NULL)",
-            name="ck_images_status_cat",
-        ),
         Index("idx_images_uploaded_at", "uploaded_at"),  
         Index("idx_images_user_cat", "user_id", "cat_id"),  
         {"sqlite_strict": True},
@@ -205,7 +191,6 @@ def db_save_image(
         location_id=location_id,
         file_name=file_name,
         cat_id=cat_id,
-        review_status=REVIEW_MATCHED if cat_id is not None else REVIEW_PENDING,
         ai_score=ai_score,
     )
     try:
@@ -253,35 +238,9 @@ def db_list_recent_images(since: int) -> list[tuple[Image, str]]:
     stmt = (
         select(Image, User.nickname)
         .join(User, Image.user_id == User.id)
-        # pending(모르는 고양이)도 "미확인 고양이"로 보여주고, rejected만 뺀다.
-        .where(Image.uploaded_at >= since, Image.review_status != REVIEW_REJECTED)
+        # cat_id가 None인 사진(모르는 고양이)도 "미확인 고양이"로 보여준다.
+        .where(Image.uploaded_at >= since)
         .order_by(Image.uploaded_at.desc(), Image.id.desc())
     )
     with _session() as session:
         return [(image, nickname) for image, nickname in session.execute(stmt)]
-
-
-# 운영진 검토 
-def db_list_pending_images() -> list[Image]:
-    """운영자 검토 대기 목록, 오래된 순"""
-    stmt = (
-        select(Image)
-        .where(Image.review_status == REVIEW_PENDING)
-        .order_by(Image.uploaded_at, Image.id)
-    )
-    with _session() as session:
-        return list(session.scalars(stmt))
-
-
-def db_review_image(image_id: int, cat_id: int | None) -> bool:
-    """pending 사진을 처리. cat_id가 있으면 matched, None이면 rejected.
-    """
-    with _session() as session, session.begin():
-        image = session.get(Image, image_id)
-        if image is None or image.review_status != REVIEW_PENDING:
-            return False
-
-        image.cat_id = cat_id
-        image.review_status = REVIEW_MATCHED if cat_id is not None else REVIEW_REJECTED
-
-    return True
