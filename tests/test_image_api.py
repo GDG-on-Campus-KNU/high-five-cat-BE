@@ -1,6 +1,7 @@
 import asyncio
 import json
 from io import BytesIO
+from threading import Event
 
 import httpx2
 import pytest
@@ -107,6 +108,50 @@ def test_public_images_expire_after_one_hour(client, monkeypatch):
     ]
     assert db.db_get_image(boundary.id) is not None
     assert (image.IMAGE_DIR / boundary.file_name).is_file()
+
+
+def test_concurrent_image_lists_wait_before_borrowing_a_thread(configured_apps, monkeypatch):
+    async def run():
+        async with (
+            main.app.router.lifespan_context(main.app),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=main.app), base_url="http://backend.test"
+            ) as backend,
+        ):
+            loop = asyncio.get_running_loop()
+            entered_db = asyncio.Event()
+            waiting_for_slot = asyncio.Event()
+            release_db = Event()
+            slots = main.app.state.image_list_slots
+            acquire = slots.acquire
+
+            async def observe_acquire():
+                if slots.locked():
+                    waiting_for_slot.set()
+                return await acquire()
+
+            def list_images(*, since):
+                loop.call_soon_threadsafe(entered_db.set)
+                assert release_db.wait(timeout=3)
+                return []
+
+            monkeypatch.setattr(slots, "acquire", observe_acquire)
+            monkeypatch.setattr(db, "db_list_images", list_images)
+
+            async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
+                try:
+                    first = tasks.create_task(backend.get("/api/v1/image/list"))
+                    await entered_db.wait()
+                    second = tasks.create_task(backend.get("/api/v1/image/list"))
+                    await waiting_for_slot.wait()
+                    limiter = current_default_thread_limiter().statistics()
+                    assert (limiter.borrowed_tokens, limiter.tasks_waiting) == (1, 0)
+                finally:
+                    release_db.set()
+
+            assert first.result().json() == second.result().json() == []
+
+    asyncio.run(run())
 
 
 def test_authenticated_upload_saves_fake_ai_result_and_is_readable(client, monkeypatch):

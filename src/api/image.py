@@ -27,8 +27,11 @@ def image_parse_metadata(metadata: str) -> ImageUploadMetadata | None:
 
 
 @router.get("/list")
-def image_list():
-    rows = db.db_list_images(since=db.now() - RECENT_IMAGE_WINDOW_SECONDS)
+async def image_list(request: Request):
+    async with request.app.state.image_list_slots:
+        rows = await run_in_threadpool(
+            db.db_list_images, since=db.now() - RECENT_IMAGE_WINDOW_SECONDS
+        )
     if rows is None:
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
