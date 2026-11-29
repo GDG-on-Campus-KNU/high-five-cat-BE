@@ -6,16 +6,15 @@ from pydantic import BaseModel, Field, ValidationError
 
 from ..config import GPS_ACCURACY_THRESHOLD, StatusCode
 from ..modules import area, db, image, recognition
+from .auth import CurrentUser
 
 router = APIRouter(prefix="/image")
-UINT32_MAX = 2 ** 32 - 1
 
 
 class ImageUploadMetadata(BaseModel):
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     accuracy: float = Field(ge=0)
-    captured_at: int = Field(alias="capturedAt", ge=0, le=UINT32_MAX)
 
 
 def image_parse_metadata(metadata: str) -> ImageUploadMetadata | None:
@@ -36,16 +35,18 @@ def image_list():
         )
 
     return [
-        {"id": image_id, "capturedAt": captured_at, "locationId": location_id}
-        for image_id, captured_at, location_id in rows
+        {"id": image_id, "uploadedAt": uploaded_at, "locationId": location_id}
+        for image_id, uploaded_at, location_id in rows
     ]
 
 
 @router.post("/upload")
 def image_upload(
+    user: CurrentUser,
     metadata: Annotated[str, Form()] = "",
     upload: Annotated[UploadFile | None, File(alias="image")] = None,
 ):
+    uploaded_at = db.now()
     parsed = image_parse_metadata(metadata)
     if parsed is None or upload is None:
         return JSONResponse(
@@ -86,7 +87,14 @@ def image_upload(
             content={"code": StatusCode.IMAGE_SAVE_FAILED.value},
         )
 
-    if not db.db_save_image(location_id, image_path, parsed.captured_at):
+    if db.db_save_image(
+        user_id=user.id,
+        location_id=location_id,
+        file_name=image_path,
+        cat_id=None,
+        ai_score=None,
+        uploaded_at=uploaded_at,
+    ) is None:
         image.image_delete(image_path)
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
