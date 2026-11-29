@@ -5,7 +5,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
-from ..config import AI_MIN_PROBABILITY, GPS_ACCURACY_THRESHOLD, StatusCode
+from ..config import AI_MIN_PROBABILITY, GPS_ACCURACY_THRESHOLD, RECENT_IMAGE_WINDOW_SECONDS, StatusCode
 from ..modules import area, db, image, recognition
 from .auth import CurrentUser
 
@@ -28,7 +28,7 @@ def image_parse_metadata(metadata: str) -> ImageUploadMetadata | None:
 
 @router.get("/list")
 def image_list():
-    rows = db.db_list_images()
+    rows = db.db_list_images(since=db.now() - RECENT_IMAGE_WINDOW_SECONDS)
     if rows is None:
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -148,7 +148,7 @@ def image_content(id: str):
             content={"code": StatusCode.INVALID_IMAGE_ID.value},
         )
 
-    result = image.image_content(image_id)
+    result = image.image_content(image_id, since=db.now() - RECENT_IMAGE_WINDOW_SECONDS)
     if isinstance(result, StatusCode):
         return JSONResponse(
             status_code=status.HTTP_404_NOT_FOUND,

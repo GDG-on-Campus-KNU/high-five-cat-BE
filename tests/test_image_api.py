@@ -65,6 +65,50 @@ def upload(client, headers=None):
     )
 
 
+def store_photo(user_id, uploaded_at, filename):
+    image.IMAGE_DIR.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (20, 20)).save(image.IMAGE_DIR / filename, format="JPEG")
+    row = db.db_save_image(
+        user_id=user_id,
+        location_id=1,
+        file_name=filename,
+        cat_id=7,
+        ai_score=0.9,
+        uploaded_at=uploaded_at,
+    )
+    assert row is not None
+    return row
+
+
+def test_public_images_expire_after_one_hour(client, monkeypatch):
+    now = 1796000000
+    monkeypatch.setattr(db, "now", lambda: now)
+    user = db.db_create_user("photo-owner", "owner@knu.ac.kr", "사진 주인")
+    expired = store_photo(user.id, now - 3601, "expired.jpg")
+    boundary = store_photo(user.id, now - 3600, "boundary.jpg")
+    latest = store_photo(user.id, now, "latest.jpg")
+    same_second = store_photo(user.id, now, "same-second.jpg")
+
+    listing = client.get("/api/v1/image/list")
+    assert listing.status_code == 200
+    assert listing.json() == [
+        {"id": row.id, "uploadedAt": row.uploaded_at, "locationId": 1}
+        for row in (same_second, latest, boundary)
+    ]
+    assert client.get(f"/api/v1/image/content/{boundary.id}").status_code == 200
+    response = client.get(f"/api/v1/image/content/{expired.id}")
+    assert (response.status_code, response.json()) == (404, {"code": StatusCode.IMAGE_NOT_FOUND})
+
+    now += 1
+    response = client.get(f"/api/v1/image/content/{boundary.id}")
+    assert (response.status_code, response.json()) == (404, {"code": StatusCode.IMAGE_NOT_FOUND})
+    assert [item["id"] for item in client.get("/api/v1/image/list").json()] == [
+        same_second.id, latest.id
+    ]
+    assert db.db_get_image(boundary.id) is not None
+    assert (image.IMAGE_DIR / boundary.file_name).is_file()
+
+
 def test_authenticated_upload_saves_fake_ai_result_and_is_readable(client, monkeypatch):
     monkeypatch.setattr(ai_server, "uniform", lambda lower, upper: lower)
     response = upload(client)

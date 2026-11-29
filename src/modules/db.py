@@ -211,8 +211,12 @@ def db_get_image(image_id: int) -> Image | None:
         return session.get(Image, image_id)
 
 
-def db_list_images() -> list[tuple[int, int, int]] | None:
-    stmt = select(Image.id, Image.uploaded_at, Image.location_id).order_by(Image.id)
+def db_list_images(*, since: int) -> list[tuple[int, int, int]] | None:
+    stmt = (
+        select(Image.id, Image.uploaded_at, Image.location_id)
+        .where(Image.uploaded_at >= since)
+        .order_by(Image.uploaded_at.desc(), Image.id.desc())
+    )
     try:
         with _session() as session:
             return [
@@ -224,13 +228,14 @@ def db_list_images() -> list[tuple[int, int, int]] | None:
         return None
 
 
-def db_get_image_path(image_id: int) -> str | StatusCode | None:
+def db_get_image_path(image_id: int, *, since: int) -> str | StatusCode | None:
     if image_id > 2 ** 63 - 1:
         return None
 
+    stmt = select(Image.file_name).where(Image.id == image_id, Image.uploaded_at >= since)
     try:
         with _session() as session:
-            return session.scalar(select(Image.file_name).where(Image.id == image_id))
+            return session.scalar(stmt)
     except SQLAlchemyError:
         logger.exception("Failed to look up image path")
         return StatusCode.DATABASE_READ_FAILED
