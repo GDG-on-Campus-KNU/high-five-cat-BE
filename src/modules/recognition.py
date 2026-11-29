@@ -23,7 +23,7 @@ class RecognitionResult(BaseModel):
     probability: float | None = Field(ge=0, le=1, allow_inf_nan=False)
 
 
-def recognition_identify(jpeg: bytes) -> RecognitionResult | None:
+async def recognition_identify(client: httpx2.AsyncClient, jpeg: bytes) -> RecognitionResult | None:
     if not AI_BASE_URL or not AI_SERVICE_TOKEN or not AI_ANIMAL_IDS:
         logger.error("AI_BASE_URL, AI_SERVICE_TOKEN and AI_ANIMAL_IDS must be configured")
         return None
@@ -35,7 +35,7 @@ def recognition_identify(jpeg: bytes) -> RecognitionResult | None:
             logger.error("AI_BASE_URL must use HTTPS or loopback HTTP")
             return None
 
-        response = httpx2.post(
+        response = await client.post(
             url,
             content=jpeg,
             headers={
@@ -43,7 +43,6 @@ def recognition_identify(jpeg: bytes) -> RecognitionResult | None:
                 "Content-Type": "image/jpeg",
             },
             timeout=AI_TIMEOUT_SECONDS,
-            trust_env=False,
         )
         content_type = response.headers.get("content-type", "").partition(";")[0].strip().lower()
         if response.status_code != 200 or content_type != "application/json":

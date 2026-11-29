@@ -1,15 +1,17 @@
+import asyncio
 import json
 from io import BytesIO
 
 import httpx2
 import pytest
+from anyio.to_thread import current_default_thread_limiter
 from fastapi.testclient import TestClient
 from PIL import Image
 
 from mocks import ai_server
+from src import main
 from src.api import image as image_api
 from src.config import StatusCode
-from src.main import app
 from src.modules import auth, db, image, recognition
 
 ANIMAL_IDS = frozenset({7, 8, 9})
@@ -17,7 +19,7 @@ MIN_PROBABILITY = 0.8
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def configured_apps(tmp_path, monkeypatch):
     database_path = tmp_path / "cat.sqlite3"
     db_init = db.db_init
     monkeypatch.setattr(db, "db_init", lambda: db_init(database_path))
@@ -31,12 +33,18 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(ai_server, "AI_SERVICE_TOKEN", "ai-token")
     monkeypatch.setattr(ai_server, "AI_ANIMAL_IDS", ANIMAL_IDS)
     monkeypatch.setattr(ai_server, "AI_MIN_PROBABILITY", MIN_PROBABILITY)
+    monkeypatch.setattr(ai_server, "FAKE_AI_COLD_BOOT_SECONDS", 0)
+    monkeypatch.setattr(ai_server, "FAKE_AI_INFERENCE_SECONDS", 0)
 
-    with TestClient(ai_server.app) as fake_ai, TestClient(app) as client:
-        def post_to_ai(url, *, content, headers, timeout, trust_env):
-            return fake_ai.post(str(url), content=content, headers=headers)
+    def ai_client(**kwargs):
+        return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=ai_server.app), **kwargs)
 
-        monkeypatch.setattr(recognition.httpx2, "post", post_to_ai)
+    monkeypatch.setattr(main, "AsyncClient", ai_client)
+
+
+@pytest.fixture
+def client(configured_apps):
+    with TestClient(ai_server.app), TestClient(main.app) as client:
         yield client
 
 
@@ -109,12 +117,12 @@ def test_upload_cleans_up_the_file_when_saving_metadata_fails(client, headers, m
 def test_upload_rejects_ai_result_before_saving(
     client, headers, monkeypatch, upstream_status, animal_id, probability, expected_status
 ):
-    def post(*args, **kwargs):
+    async def post(*args, **kwargs):
         return httpx2.Response(
             upstream_status, json={"code": 0, "animalId": animal_id, "probability": probability}
         )
 
-    monkeypatch.setattr(recognition.httpx2, "post", post)
+    monkeypatch.setattr(main.app.state.ai_client, "post", post)
     response = upload(client, headers)
 
     assert (response.status_code, response.json()) == (expected_status, {"code": StatusCode.RECOGNITION_FAILED})
@@ -123,14 +131,51 @@ def test_upload_rejects_ai_result_before_saving(
 
 
 def test_upload_does_not_save_after_ai_timeout(client, headers, monkeypatch):
-    def post(url, *, timeout, **kwargs):
+    async def post(url, *, timeout, **kwargs):
         assert timeout == 0.01
         raise httpx2.ReadTimeout("Test AI timed out")
 
-    monkeypatch.setattr(recognition.httpx2, "post", post)
+    monkeypatch.setattr(main.app.state.ai_client, "post", post)
     monkeypatch.setattr(recognition, "AI_TIMEOUT_SECONDS", 0.01)
     response = upload(client, headers)
 
     assert (response.status_code, response.json()) == (502, {"code": StatusCode.RECOGNITION_FAILED})
     assert not image.IMAGE_DIR.exists()
     assert client.get("/api/v1/image/list").json() == []
+
+
+def test_image_list_can_complete_while_upload_waits_for_ai(configured_apps, monkeypatch):
+    async def run():
+        transport = httpx2.ASGITransport(app=main.app)
+        async with (
+            ai_server.app.router.lifespan_context(ai_server.app),
+            main.app.router.lifespan_context(main.app),
+            httpx2.AsyncClient(transport=transport, base_url="http://backend.test") as backend,
+        ):
+            current_default_thread_limiter().total_tokens = 1
+            user = db.db_create_user("google-sub", "cat@knu.ac.kr", "테스트")
+            headers = {"Authorization": f"Bearer {auth.auth_create_access_token(user.id)}"}
+            ai_started = asyncio.Event()
+            ai_ready = asyncio.Event()
+            post_to_ai = main.app.state.ai_client.post
+
+            async def wait_for_ai(*args, **kwargs):
+                ai_started.set()
+                await ai_ready.wait()
+                return await post_to_ai(*args, **kwargs)
+
+            monkeypatch.setattr(main.app.state.ai_client, "post", wait_for_ai)
+            async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
+                pending_upload = tasks.create_task(upload(backend, headers))
+                await ai_started.wait()
+                assert current_default_thread_limiter().borrowed_tokens == 0
+                image_list = await backend.get("/api/v1/image/list")
+                assert (image_list.status_code, image_list.json()) == (200, [])
+                assert not pending_upload.done()
+                ai_ready.set()
+
+            response = pending_upload.result()
+            assert (response.status_code, response.json()) == (200, {"code": StatusCode.SUCCESS})
+            assert len((await backend.get("/api/v1/image/list")).json()) == 1
+
+    asyncio.run(run())

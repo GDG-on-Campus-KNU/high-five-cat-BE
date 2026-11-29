@@ -1,6 +1,7 @@
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, Response, UploadFile, status
+from fastapi import APIRouter, File, Form, Request, Response, UploadFile, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
@@ -41,7 +42,8 @@ def image_list():
 
 
 @router.post("/upload")
-def image_upload(
+async def image_upload(
+    request: Request,
     user: CurrentUser,
     metadata: Annotated[str, Form()] = "",
     upload: Annotated[UploadFile | None, File(alias="image")] = None,
@@ -60,7 +62,9 @@ def image_upload(
             content={"code": StatusCode.GPS_INACCURATE.value},
         )
 
-    normalized = image.image_normalize(upload.file, upload.filename)
+    async with request.app.state.image_normalization_slots:
+        normalized = await run_in_threadpool(image.image_normalize, upload.file, upload.filename)
+    await upload.close()
     if normalized is None:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -74,7 +78,7 @@ def image_upload(
             content={"code": StatusCode.LOCATION_CHECK_FAILED.value},
         )
 
-    result = recognition.recognition_identify(normalized)
+    result = await recognition.recognition_identify(request.app.state.ai_client, normalized)
     if result is None:
         return JSONResponse(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -91,28 +95,43 @@ def image_upload(
             content={"code": StatusCode.RECOGNITION_FAILED.value},
         )
 
-    image_path = image.image_save(normalized)
-    if image_path is None:
+    async with request.app.state.image_save_slots:
+        code = await run_in_threadpool(
+            _image_save_upload,
+            normalized,
+            user_id=user.id,
+            location_id=location_id,
+            cat_id=result.animal_id,
+            ai_score=result.probability,
+            uploaded_at=uploaded_at,
+        )
+    if code != StatusCode.SUCCESS:
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"code": StatusCode.IMAGE_SAVE_FAILED.value},
+            content={"code": code.value},
         )
+    return {"code": code.value}
+
+
+def _image_save_upload(
+    normalized: bytes, *, user_id: int, location_id: int, cat_id: int, ai_score: float, uploaded_at: int
+) -> StatusCode:
+    image_path = image.image_save(normalized)
+    if image_path is None:
+        return StatusCode.IMAGE_SAVE_FAILED
 
     if db.db_save_image(
-        user_id=user.id,
+        user_id=user_id,
         location_id=location_id,
         file_name=image_path,
-        cat_id=result.animal_id,
-        ai_score=result.probability,
+        cat_id=cat_id,
+        ai_score=ai_score,
         uploaded_at=uploaded_at,
     ) is None:
         image.image_delete(image_path)
-        return JSONResponse(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"code": StatusCode.DATABASE_SAVE_FAILED.value},
-        )
+        return StatusCode.DATABASE_SAVE_FAILED
 
-    return {"code": StatusCode.SUCCESS.value}
+    return StatusCode.SUCCESS
 
 
 @router.get("/content/{id}", response_class=Response)
