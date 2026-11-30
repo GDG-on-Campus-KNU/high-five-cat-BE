@@ -4,6 +4,7 @@
 /data
 /512
 /1024
+/tests/images/
 
 *.pyc
 skills-lock.json
