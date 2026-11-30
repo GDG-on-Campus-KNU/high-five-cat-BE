@@ -1,7 +1,7 @@
 import asyncio
 import json
 from io import BytesIO
-from threading import Event
+from threading import Event, get_ident
 
 import httpx2
 import pytest
@@ -128,6 +128,55 @@ def test_concurrent_list_requests_wait_before_borrowing_a_thread(
                     release_db.set()
 
             assert first.result().json() == second.result().json() == []
+
+    asyncio.run(run())
+
+
+def test_auth_and_image_reads_keep_blocking_calls_off_the_event_loop(backend_app, monkeypatch):
+    async def run():
+        async with (
+            backend_app.router.lifespan_context(backend_app),
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=backend_app), base_url="http://backend.test"
+            ) as backend,
+        ):
+            owner = db.db_create_user("owner", "owner@knu.ac.kr", "사진 주인")
+            assert isinstance(owner, db.User)
+            photo = store_photo(owner.id, db.now(), "cat.jpg")
+            image.LARGE_IMAGE_DIR.mkdir()
+            (image.LARGE_IMAGE_DIR / photo.file_name).write_bytes(
+                (image.IMAGE_DIR / photo.file_name).read_bytes()
+            )
+            event_loop_thread = get_ident()
+
+            def check_worker(function):
+                def call(*args, **kwargs):
+                    assert get_ident() != event_loop_thread
+                    return function(*args, **kwargs)
+
+                return call
+
+            monkeypatch.setattr(db, "db_get_user", check_worker(db.db_get_user))
+            monkeypatch.setattr(db, "db_create_user", check_worker(db.db_create_user))
+            monkeypatch.setattr(image, "image_read", check_worker(image.image_read))
+            monkeypatch.setattr(
+                auth, "auth_verify_google_token",
+                check_worker(lambda _: ("new-user", "new@knu.ac.kr")),
+            )
+
+            login = await backend.post("/api/v1/auth/google", json={"credential": "google-token"})
+            assert login.status_code == 200
+            signup = await backend.post(
+                "/api/v1/auth/signup",
+                json={"signupToken": login.json()["signupToken"], "nickname": "새 사용자"},
+            )
+            assert signup.status_code == 200
+
+            public = await backend.get(f"/api/v1/image/content/{photo.id}")
+            assert public.status_code == 200
+            headers = {"Authorization": f"Bearer {auth.auth_create_access_token(owner.id)}"}
+            private = await backend.get(f"/api/v1/encyclopedia/{photo.id}", headers=headers)
+            assert private.status_code == 200
 
     asyncio.run(run())
 

@@ -49,7 +49,7 @@ def _encyclopedia_list_response(user_id: int) -> JSONResponse:
 
 
 @router.get("/{imageId}", response_class=Response)
-def encyclopedia_image(image_id: Annotated[str, Path(alias="imageId")], user: CurrentUser):
+async def encyclopedia_image(image_id: Annotated[str, Path(alias="imageId")], user: CurrentUser):
     try:
         parsed_id = int(image_id)
 
@@ -62,8 +62,12 @@ def encyclopedia_image(image_id: Annotated[str, Path(alias="imageId")], user: Cu
             content={"code": StatusCode.INVALID_IMAGE_ID.value},
         )
 
+    return await run_in_threadpool(_encyclopedia_image_response, parsed_id, user.id)
+
+
+def _encyclopedia_image_response(image_id: int, user_id: int) -> Response:
     try:
-        row = db.db_get_encyclopedia_image(parsed_id, user.id)
+        row = db.db_get_encyclopedia_image(image_id, user_id)
 
     except OverflowError:
         row = None

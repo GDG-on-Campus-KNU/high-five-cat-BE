@@ -173,7 +173,7 @@ def _image_save_upload(
 
 
 @router.get("/content/{imageId}", response_class=Response)
-def image_content(image_id: Annotated[str, Path(alias="imageId")]):
+async def image_content(image_id: Annotated[str, Path(alias="imageId")]):
     try:
         parsed_id = int(image_id)
 
@@ -186,7 +186,9 @@ def image_content(image_id: Annotated[str, Path(alias="imageId")]):
             content={"code": StatusCode.INVALID_IMAGE_ID.value},
         )
 
-    result = image.image_content(parsed_id, since=db.now() - RECENT_IMAGE_WINDOW_SECONDS)
+    result = await run_in_threadpool(
+        image.image_content, parsed_id, since=db.now() - RECENT_IMAGE_WINDOW_SECONDS
+    )
     if isinstance(result, StatusCode):
         http_status = (
             status.HTTP_500_INTERNAL_SERVER_ERROR

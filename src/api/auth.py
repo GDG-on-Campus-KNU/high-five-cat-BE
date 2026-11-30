@@ -2,6 +2,7 @@ import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
@@ -59,13 +60,13 @@ def auth_unauthorized_handler(_request: Request, _exc: UnauthorizedError) -> JSO
     )
 
 
-def auth_current_user(
+async def auth_current_user(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> db.User:
     """로그인이 필요한 API에서 `user: CurrentUser`로 받아 쓴다."""
     user_id = auth.auth_verify_access_token(credentials.credentials) if credentials else None
     try:
-        user = db.db_get_user(user_id) if user_id is not None else None
+        user = await run_in_threadpool(db.db_get_user, user_id) if user_id is not None else None
     except SQLAlchemyError as error:
         raise AuthDatabaseError(StatusCode.DATABASE_READ_FAILED) from error
 
@@ -96,9 +97,13 @@ def auth_login_response(user: db.User) -> dict:
 
 
 @router.post("/google")
-def auth_google_login(body: GoogleLoginRequest):
+async def auth_google_login(body: GoogleLoginRequest):
     """가입된 유저면 로그인 토큰을, 처음 온 유저면 닉네임 제출용 가입 토큰을 준다."""
-    result = auth.auth_verify_google_token(body.credential)
+    return await run_in_threadpool(_auth_google_login_response, body.credential)
+
+
+def _auth_google_login_response(credential: str):
+    result = auth.auth_verify_google_token(credential)
     if isinstance(result, StatusCode):
         return auth_error(result)
 
@@ -119,14 +124,14 @@ def auth_google_login(body: GoogleLoginRequest):
 
 
 @router.post("/signup")
-def auth_signup(body: SignupRequest):
+async def auth_signup(body: SignupRequest):
     identity = auth.auth_verify_signup_token(body.signup_token)
     if identity is None:
         return auth_error(StatusCode.INVALID_SIGNUP_TOKEN)
 
     google_sub, email = identity
     try:
-        user = db.db_create_user(google_sub, email, body.nickname)
+        user = await run_in_threadpool(db.db_create_user, google_sub, email, body.nickname)
     except SQLAlchemyError as error:
         raise AuthDatabaseError(StatusCode.DATABASE_SAVE_FAILED) from error
 
@@ -137,5 +142,5 @@ def auth_signup(body: SignupRequest):
 
 
 @router.get("/me")
-def auth_me(user: CurrentUser):
+async def auth_me(user: CurrentUser):
     return {"code": StatusCode.SUCCESS.value, "user": auth_user_json(user)}
