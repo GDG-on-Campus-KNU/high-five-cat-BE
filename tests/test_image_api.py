@@ -140,7 +140,7 @@ def test_signup_upload_and_read_public_and_personal_photos(client, monkeypatch):
     )
     assert signup.status_code == 200
     owner_headers = {"Authorization": f"Bearer {signup.json()['accessToken']}"}
-    response = upload(client, owner_headers, size=(640, 520))
+    response = upload(client, owner_headers, size=(2560, 2160))
     assert (response.status_code, response.json()) == (200, {"code": StatusCode.SUCCESS})
 
     listing = client.get("/api/v1/image/list")
@@ -181,7 +181,7 @@ def test_signup_upload_and_read_public_and_personal_photos(client, monkeypatch):
     assert own_photo.headers["content-type"] == "image/jpeg"
     assert own_photo.content == (image.LARGE_IMAGE_DIR / row.file_name).read_bytes()
     with Image.open(BytesIO(own_photo.content)) as photo:
-        assert (photo.format, photo.size) == ("JPEG", (520, 520))
+        assert (photo.format, photo.size) == ("JPEG", (2048, 2048))
 
     other = db.db_create_user("other-sub", "other@knu.ac.kr", "다른 사용자")
     assert isinstance(other, db.User)
