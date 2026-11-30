@@ -44,8 +44,8 @@ def test_lists_recent_photos_newest_first(client):
 
     assert response.status_code == 200
     assert response.json() == [
-        {"id": newest, "uploadedAt": 3000, "locationId": 2},
-        {"id": middle, "uploadedAt": 2000, "locationId": 3},
+        {"imageId": newest, "uploadedAt": 3000, "locationId": 2},
+        {"imageId": middle, "uploadedAt": 2000, "locationId": 3},
     ]
 
 

@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, Request, Response, UploadFile, status
+from fastapi import APIRouter, File, Form, Path, Request, Response, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -50,7 +50,7 @@ async def image_list(request: Request):
         )
 
     return [
-        {"id": image_id, "uploadedAt": uploaded_at, "locationId": location_id}
+        {"imageId": image_id, "uploadedAt": uploaded_at, "locationId": location_id}
         for image_id, uploaded_at, location_id in rows
     ]
 
@@ -165,21 +165,21 @@ def _image_save_upload(
     return saved
 
 
-@router.get("/content/{id}", response_class=Response)
-def image_content(id: str):
+@router.get("/content/{imageId}", response_class=Response)
+def image_content(image_id: Annotated[str, Path(alias="imageId")]):
     try:
-        image_id = int(id)
+        parsed_id = int(image_id)
 
     except ValueError:
-        image_id = None
+        parsed_id = None
 
-    if image_id is None or image_id < 0:
+    if parsed_id is None or parsed_id < 0:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={"code": StatusCode.INVALID_IMAGE_ID.value},
         )
 
-    result = image.image_content(image_id, since=db.now() - RECENT_IMAGE_WINDOW_SECONDS)
+    result = image.image_content(parsed_id, since=db.now() - RECENT_IMAGE_WINDOW_SECONDS)
     if isinstance(result, StatusCode):
         http_status = (
             status.HTTP_500_INTERNAL_SERVER_ERROR

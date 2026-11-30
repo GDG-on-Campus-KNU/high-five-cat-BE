@@ -58,7 +58,7 @@ def test_public_images_expire_after_one_hour(client, monkeypatch):
     listing = client.get("/api/v1/image/list")
     assert listing.status_code == 200
     assert listing.json() == [
-        {"id": row.id, "uploadedAt": row.uploaded_at, "locationId": 1}
+        {"imageId": row.id, "uploadedAt": row.uploaded_at, "locationId": 1}
         for row in (same_second, latest, boundary)
     ]
     assert client.get(f"/api/v1/image/content/{boundary.id}").status_code == 200
@@ -68,7 +68,7 @@ def test_public_images_expire_after_one_hour(client, monkeypatch):
     now += 1
     response = client.get(f"/api/v1/image/content/{boundary.id}")
     assert (response.status_code, response.json()) == (404, {"code": StatusCode.IMAGE_NOT_FOUND})
-    assert [item["id"] for item in client.get("/api/v1/image/list").json()] == [
+    assert [item["imageId"] for item in client.get("/api/v1/image/list").json()] == [
         same_second.id, latest.id
     ]
     assert db.db_get_image(boundary.id) is not None
@@ -155,7 +155,7 @@ def test_signup_upload_and_read_public_and_personal_photos(client, monkeypatch):
     assert row.user_id == signup.json()["user"]["id"]
     assert row.cat_id == uploaded["animalId"]
     assert row.ai_score == 0.8
-    assert items == [{"id": row.id, "uploadedAt": row.uploaded_at, "locationId": 1}]
+    assert items == [{"imageId": row.id, "uploadedAt": row.uploaded_at, "locationId": 1}]
 
     response = client.get(f"/api/v1/image/content/{row.id}")
     assert response.status_code == 200
@@ -262,8 +262,25 @@ def test_upload_rejects_allowed_ai_id_missing_from_catalog(client, headers, monk
     assert db.db_list_images(since=0) == []
 
 
-def test_image_list_can_complete_while_upload_waits_for_ai(backend_app, fake_ai):
+def test_backend_accepts_multiple_uploads_and_serves_lists_during_ai_cold_boot(
+    backend_app, monkeypatch
+):
     async def run():
+        upload_started_at = 1796000000
+        now = upload_started_at
+        boot_delays = asyncio.Queue()
+        ai_ready = asyncio.Event()
+
+        async def wait_for_boot_and_inference(delay):
+            boot_delays.put_nowait(delay)
+            await ai_ready.wait()
+
+        monkeypatch.setattr(db, "now", lambda: now)
+        monkeypatch.setattr(ai_server, "FAKE_AI_COLD_BOOT_SECONDS", 10)
+        monkeypatch.setattr(ai_server, "FAKE_AI_INFERENCE_SECONDS", 1)
+        monkeypatch.setattr(ai_server, "monotonic", lambda: 0.0)
+        monkeypatch.setattr(ai_server, "sleep", wait_for_boot_and_inference)
+
         transport = httpx2.ASGITransport(app=backend_app)
         async with (
             backend_app.router.lifespan_context(backend_app),
@@ -272,26 +289,30 @@ def test_image_list_can_complete_while_upload_waits_for_ai(backend_app, fake_ai)
             current_default_thread_limiter().total_tokens = 1
             user = db.db_create_user("google-sub", "cat@knu.ac.kr", "테스트")
             headers = {"Authorization": f"Bearer {auth.auth_create_access_token(user.id)}"}
-            ai_started = asyncio.Event()
-            ai_ready = asyncio.Event()
 
-            async def wait_for_ai(_request):
-                ai_started.set()
-                await ai_ready.wait()
-
-            fake_ai.reply = wait_for_ai
             async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
-                pending_upload = tasks.create_task(upload(backend, headers))
-                await ai_started.wait()
+                first_upload = tasks.create_task(upload(backend, headers))
+                assert await boot_delays.get() == 11
+                second_upload = tasks.create_task(upload(backend, headers))
+                assert await boot_delays.get() == 11
                 assert current_default_thread_limiter().borrowed_tokens == 0
                 image_list = await backend.get("/api/v1/image/list")
                 assert (image_list.status_code, image_list.json()) == (200, [])
-                assert not pending_upload.done()
+                assert not first_upload.done()
+                assert not second_upload.done()
+                now += 11
                 ai_ready.set()
 
-            response = pending_upload.result()
-            assert response.status_code == 200
-            [photo] = (await backend.get("/api/v1/image/list")).json()
-            assert response.json() == {"code": StatusCode.SUCCESS, "imageId": photo["id"], "animalId": 1}
+            photos = (await backend.get("/api/v1/image/list")).json()
+            assert len(photos) == 2
+            assert {photo["uploadedAt"] for photo in photos} == {upload_started_at}
+            uploaded_ids = set()
+            for pending_upload in (first_upload, second_upload):
+                response = pending_upload.result()
+                assert response.status_code == 200
+                assert response.json()["code"] == StatusCode.SUCCESS
+                assert response.json()["animalId"] == 1
+                uploaded_ids.add(response.json()["imageId"])
+            assert uploaded_ids == {photo["imageId"] for photo in photos}
 
     asyncio.run(run())
