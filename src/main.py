@@ -24,4 +24,4 @@ async def main_lifespan(_app: FastAPI):
 
 app = FastAPI(lifespan=main_lifespan)
 app.add_exception_handler(UnauthorizedError, auth_unauthorized_handler)
-app.include_routerder(router)
+app.include_router(router)
