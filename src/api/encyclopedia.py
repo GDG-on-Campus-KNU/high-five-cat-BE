@@ -8,7 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from ..config import LARGE_IMAGE_DIR, StatusCode
 from ..modules import db, image
-from .auth import CurrentUser
+from .auth import AccessUserId, auth_require_user
 
 logger = logging.getLogger(__name__)
 
@@ -16,12 +16,13 @@ router = APIRouter(prefix="/encyclopedia")
 
 
 @router.get("/list")
-async def encyclopedia_list(request: Request, user: CurrentUser) -> JSONResponse:
+async def encyclopedia_list(request: Request, user_id: AccessUserId) -> JSONResponse:
     async with request.app.state.encyclopedia_list_slots:
-        return await run_in_threadpool(_encyclopedia_list_response, user.id)
+        return await run_in_threadpool(_encyclopedia_list_response, user_id)
 
 
 def _encyclopedia_list_response(user_id: int) -> JSONResponse:
+    auth_require_user(user_id)
     try:
         rows = db.db_list_encyclopedia(user_id)
 
@@ -49,7 +50,12 @@ def _encyclopedia_list_response(user_id: int) -> JSONResponse:
 
 
 @router.get("/{imageId}", response_class=Response)
-async def encyclopedia_image(image_id: Annotated[str, Path(alias="imageId")], user: CurrentUser):
+async def encyclopedia_image(image_id: Annotated[str, Path(alias="imageId")], user_id: AccessUserId):
+    return await run_in_threadpool(_encyclopedia_image_response, image_id, user_id)
+
+
+def _encyclopedia_image_response(image_id: str, user_id: int) -> Response:
+    auth_require_user(user_id)
     try:
         parsed_id = int(image_id)
 
@@ -62,15 +68,11 @@ async def encyclopedia_image(image_id: Annotated[str, Path(alias="imageId")], us
             content={"code": StatusCode.INVALID_IMAGE_ID.value},
         )
 
-    return await run_in_threadpool(_encyclopedia_image_response, parsed_id, user.id)
-
-
-def _encyclopedia_image_response(image_id: int, user_id: int) -> Response:
     try:
-        row = db.db_get_encyclopedia_image(image_id, user_id)
+        file_name = db.db_get_encyclopedia_image_path(parsed_id, user_id)
 
     except OverflowError:
-        row = None
+        file_name = None
 
     except SQLAlchemyError:
         logger.exception("Failed to read image metadata")
@@ -79,13 +81,13 @@ def _encyclopedia_image_response(image_id: int, user_id: int) -> Response:
             content={"code": StatusCode.DATABASE_READ_FAILED.value},
         )
 
-    if row is None:
+    if file_name is None:
         return JSONResponse(
             status_code=status.HTTP_404_NOT_FOUND,
             content={"code": StatusCode.IMAGE_NOT_FOUND.value},
         )
 
-    result = image.image_read(LARGE_IMAGE_DIR, row.file_name)
+    result = image.image_read(LARGE_IMAGE_DIR, file_name)
     if isinstance(result, StatusCode):
         return JSONResponse(status_code=status.HTTP_404_NOT_FOUND, content={"code": result.value})
 

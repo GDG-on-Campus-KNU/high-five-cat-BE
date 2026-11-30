@@ -11,6 +11,7 @@ from sqlalchemy import (
     Index,
     Integer,
     Text,
+    bindparam,
     create_engine,
     event,
     func,
@@ -245,17 +246,21 @@ def db_get_image(image_id: int) -> Image | None:
         return session.get(Image, image_id)
 
 
+_images = Image.__table__.c
+_cats = Cat.__table__.c
+_LIST_IMAGES = (
+    select(_images.id, _images.uploaded_at, _images.location_id)
+    .where(_images.uploaded_at >= bindparam("since"))
+    .order_by(_images.uploaded_at.desc(), _images.id.desc())
+)
+
+
 def db_list_images(*, since: int) -> list[tuple[int, int, int]] | None:
-    stmt = (
-        select(Image.id, Image.uploaded_at, Image.location_id)
-        .where(Image.uploaded_at >= since)
-        .order_by(Image.uploaded_at.desc(), Image.id.desc())
-    )
     try:
         with _session() as session:
             return [
                 (image_id, uploaded_at, location_id)
-                for image_id, uploaded_at, location_id in session.execute(stmt)
+                for image_id, uploaded_at, location_id in session.execute(_LIST_IMAGES, {"since": since})
             ]
     except SQLAlchemyError:
         logger.exception("Failed to list images")
@@ -300,14 +305,25 @@ def db_list_cat_images(user_id: int, cat_id: int) -> list[Image]:
         return list(session.scalars(stmt))
 
 
-def db_get_encyclopedia_image(image_id: int, user_id: int) -> Image | None:
-    stmt = (
-        select(Image)
-        .join(Cat, Image.cat_id == Cat.cat_id)
-        .where(Image.id == image_id, Image.user_id == user_id)
+_ENCYCLOPEDIA_IMAGE_PATH = (
+    select(_images.file_name)
+    .join(Cat.__table__, _images.cat_id == _cats.cat_id)
+    .where(_images.id == bindparam("image_id"), _images.user_id == bindparam("user_id"))
+)
+_LIST_ENCYCLOPEDIA = (
+    select(
+        _images.cat_id, _cats.cat_name, _cats.species,
+        _images.id, _images.uploaded_at, _images.location_id,
     )
+    .join(Cat.__table__, _images.cat_id == _cats.cat_id)
+    .where(_images.user_id == bindparam("user_id"))
+    .order_by(_images.cat_id, _images.uploaded_at.desc(), _images.id.desc())
+)
+
+
+def db_get_encyclopedia_image_path(image_id: int, user_id: int) -> str | None:
     with _session() as session:
-        return session.scalar(stmt)
+        return session.scalar(_ENCYCLOPEDIA_IMAGE_PATH, {"image_id": image_id, "user_id": user_id})
 
 
 def db_list_encyclopedia(user_id: int) -> list[tuple[int, str, str, int, int, int]]:
@@ -315,11 +331,5 @@ def db_list_encyclopedia(user_id: int) -> list[tuple[int, str, str, int, int, in
 
     고양이 ID 오름차순, 같은 고양이 안에서는 최신 사진부터 (시각이 같으면 사진 ID가 큰 것부터).
     """
-    stmt = (
-        select(Image.cat_id, Cat.cat_name, Cat.species, Image.id, Image.uploaded_at, Image.location_id)
-        .join(Cat, Image.cat_id == Cat.cat_id)
-        .where(Image.user_id == user_id)
-        .order_by(Image.cat_id, Image.uploaded_at.desc(), Image.id.desc())
-    )
     with _session() as session:
-        return [tuple(row) for row in session.execute(stmt)]
+        return [tuple(row) for row in session.execute(_LIST_ENCYCLOPEDIA, {"user_id": user_id})]

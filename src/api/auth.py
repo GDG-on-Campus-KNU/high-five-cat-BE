@@ -60,13 +60,22 @@ def auth_unauthorized_handler(_request: Request, _exc: UnauthorizedError) -> JSO
     )
 
 
-async def auth_current_user(
+async def auth_access_user_id(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-) -> db.User:
-    """로그인이 필요한 API에서 `user: CurrentUser`로 받아 쓴다."""
+) -> int:
+    """Verify the token and extract the user ID for the SQLite lookup."""
     user_id = auth.auth_verify_access_token(credentials.credentials) if credentials else None
+    if user_id is None:
+        raise UnauthorizedError
+    return user_id
+
+
+AccessUserId = Annotated[int, Depends(auth_access_user_id)]
+
+
+def auth_require_user(user_id: int) -> db.User:
     try:
-        user = await run_in_threadpool(db.db_get_user, user_id) if user_id is not None else None
+        user = db.db_get_user(user_id)
     except SQLAlchemyError as error:
         raise AuthDatabaseError(StatusCode.DATABASE_READ_FAILED) from error
 
@@ -74,6 +83,10 @@ async def auth_current_user(
         raise UnauthorizedError
 
     return user
+
+
+async def auth_current_user(user_id: AccessUserId) -> db.User:
+    return await run_in_threadpool(auth_require_user, user_id)
 
 
 CurrentUser = Annotated[db.User, Depends(auth_current_user)]

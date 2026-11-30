@@ -105,6 +105,15 @@ def test_requires_login(client, headers):
     assert response.json() == {"code": 17}
 
 
+@pytest.mark.parametrize("path", [URL, "/api/v1/encyclopedia/invalid-id"])
+def test_rejects_token_for_user_missing_from_database(client, path):
+    token = auth.auth_create_access_token(999)
+
+    response = client.get(path, headers={"Authorization": f"Bearer {token}"})
+
+    assert (response.status_code, response.json()) == (401, {"code": 17})
+
+
 def test_database_failure_is_500_code_7(client, monkeypatch):
     me = make_user("sub-a", "나야")
 
@@ -254,7 +263,7 @@ def test_large_image_database_failure_is_500_code_7(client, large_dir, monkeypat
     def broken(_image_id, _user_id):
         raise OperationalError("SELECT", {}, Exception("disk I/O error"))
 
-    monkeypatch.setattr(db, "db_get_encyclopedia_image", broken)
+    monkeypatch.setattr(db, "db_get_encyclopedia_image_path", broken)
     response = client.get(large_url(1), headers=bearer(me))
 
     assert response.status_code == 500
