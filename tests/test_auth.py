@@ -2,37 +2,11 @@ import time
 
 import jwt
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from google.auth.exceptions import TransportError
+from sqlalchemy.exc import OperationalError
 
-from src.api.auth import CurrentUser, UnauthorizedError, auth_unauthorized_handler
-from src.api.auth import router as auth_router
 from src.config import StatusCode
 from src.modules import auth, db
-
-SECRET = "test-secret-" + "x" * 32
-CLIENT_ID = "test-client.apps.googleusercontent.com"
-
-
-@pytest.fixture(autouse=True)
-def setup(tmp_path, monkeypatch):
-    assert db.db_init(tmp_path / "test.sqlite3")
-    monkeypatch.setattr(auth, "AUTH_SECRET", SECRET)
-    monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", CLIENT_ID)
-
-
-@pytest.fixture
-def client():
-    app = FastAPI()
-    app.add_exception_handler(UnauthorizedError, auth_unauthorized_handler)
-    app.include_router(auth_router)
-
-    @app.get("/protected")
-    def protected(user: CurrentUser):
-        return {"id": user.id}
-
-    return TestClient(app)
 
 
 def google_claims(**overrides) -> dict:
@@ -47,7 +21,7 @@ def google_claims(**overrides) -> dict:
 
 
 @pytest.fixture
-def google(monkeypatch):
+def google(auth_config, monkeypatch):
     """구글 ID 토큰 검증을 가짜로 바꾼다. google.claims를 바꾸거나 google.error를 설정해서 쓴다."""
 
     class FakeGoogle:
@@ -73,14 +47,14 @@ def bearer(token: str) -> dict:
 # ── 설정 ───────────────────────────────────────────────
 
 
-def test_check_config(monkeypatch):
+def test_check_config(auth_config, monkeypatch):
     auth.auth_check_config()
 
-    monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", "")
-    with pytest.raises(RuntimeError, match="GOOGLE_CLIENT_ID"):
-        auth.auth_check_config()
+    with monkeypatch.context() as missing_client_id:
+        missing_client_id.setattr(auth, "GOOGLE_CLIENT_ID", "")
+        with pytest.raises(RuntimeError, match="GOOGLE_CLIENT_ID"):
+            auth.auth_check_config()
 
-    monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", CLIENT_ID)
     monkeypatch.setattr(auth, "AUTH_SECRET", "short")
     with pytest.raises(RuntimeError, match="CAT_AUTH_SECRET"):
         auth.auth_check_config()
@@ -91,7 +65,7 @@ def test_check_config(monkeypatch):
 
 def test_google_token_checks_our_client_id(google):
     assert auth.auth_verify_google_token("credential") == ("google-sub-a", "a@knu.ac.kr")
-    assert google.audience == CLIENT_ID
+    assert google.audience == auth.GOOGLE_CLIENT_ID
 
 
 @pytest.mark.parametrize(
@@ -120,25 +94,25 @@ def test_google_token_errors(google):
 # ── 서버 토큰 ──────────────────────────────────────────
 
 
-def test_access_token_round_trip():
+def test_access_token_round_trip(auth_config):
     assert auth.auth_verify_access_token(auth.auth_create_access_token(42)) == 42
 
 
-def test_signup_token_round_trip():
+def test_signup_token_round_trip(auth_config):
     token = auth.auth_create_signup_token("google-sub-a", "a@knu.ac.kr")
     assert auth.auth_verify_signup_token(token) == ("google-sub-a", "a@knu.ac.kr")
 
 
-def test_token_types_are_not_interchangeable():
+def test_token_types_are_not_interchangeable(auth_config):
     signup = auth.auth_create_signup_token("123", "a@knu.ac.kr")
     access = auth.auth_create_access_token(1)
     assert auth.auth_verify_access_token(signup) is None
     assert auth.auth_verify_signup_token(access) is None
 
 
-def test_rejects_expired_forged_and_garbage_tokens():
+def test_rejects_expired_forged_and_garbage_tokens(auth_config):
     expired = jwt.encode(
-        {"sub": "1", "typ": "access", "exp": int(time.time()) - 1}, SECRET, algorithm="HS256"
+        {"sub": "1", "typ": "access", "exp": int(time.time()) - 1}, auth.AUTH_SECRET, algorithm="HS256"
     )
     forged = jwt.encode(
         {"sub": "1", "typ": "access", "exp": int(time.time()) + 60},
@@ -155,22 +129,22 @@ def test_rejects_expired_forged_and_garbage_tokens():
 
 
 def test_first_login_then_signup_then_login_again(client, google):
-    first = client.post("/auth/google", json={"credential": "credential"})
+    first = client.post("/api/v1/auth/google", json={"credential": "credential"})
     assert first.status_code == 200
     assert first.json()["registered"] is False
     signup_token = first.json()["signupToken"]
 
     signup = client.post(
-        "/auth/signup", json={"signupToken": signup_token, "nickname": "  냥집사  "}
+        "/api/v1/auth/signup", json={"signupToken": signup_token, "nickname": "  냥집사  "}
     )
     assert signup.status_code == 200
     body = signup.json()
     assert body["user"]["nickname"] == "냥집사"
 
-    me = client.get("/auth/me", headers=bearer(body["accessToken"]))
+    me = client.get("/api/v1/auth/me", headers=bearer(body["accessToken"]))
     assert me.json() == {"code": 0, "user": body["user"]}
 
-    again = client.post("/auth/google", json={"credential": "credential"})
+    again = client.post("/api/v1/auth/google", json={"credential": "credential"})
     assert again.json()["registered"] is True
     assert again.json()["user"] == body["user"]
 
@@ -184,13 +158,13 @@ def test_first_login_then_signup_then_login_again(client, google):
 )
 def test_google_login_errors(client, google, error, http_status, code):
     google.error = error
-    response = client.post("/auth/google", json={"credential": "credential"})
+    response = client.post("/api/v1/auth/google", json={"credential": "credential"})
     assert (response.status_code, response.json()) == (http_status, {"code": code})
 
 
 def test_google_login_rejects_non_school_account(client, google):
     google.claims = google_claims(hd=None, email="a@gmail.com")
-    response = client.post("/auth/google", json={"credential": "credential"})
+    response = client.post("/api/v1/auth/google", json={"credential": "credential"})
     assert (response.status_code, response.json()) == (403, {"code": StatusCode.EMAIL_NOT_ALLOWED})
 
 
@@ -205,31 +179,64 @@ def test_signup_errors(client):
     ]
     for signup_token, nickname, http_status, code in cases:
         response = client.post(
-            "/auth/signup", json={"signupToken": signup_token, "nickname": nickname}
+            "/api/v1/auth/signup", json={"signupToken": signup_token, "nickname": nickname}
         )
         assert (response.status_code, response.json()) == (http_status, {"code": code})
 
 
 @pytest.mark.parametrize(
-    "headers",
+    "authorization",
     [
-        pytest.param({}, id="no-header"),
-        pytest.param(bearer("garbage"), id="garbage"),
-        pytest.param({"Authorization": "Basic abc"}, id="wrong-scheme"),
-        # 서명은 맞지만 DB에 없는 유저
-        pytest.param(bearer(jwt.encode(
-            {"sub": "999", "typ": "access", "exp": int(time.time()) + 60}, SECRET, "HS256"
-        )), id="deleted-user"),
+        pytest.param(None, id="no-header"),
+        pytest.param("Bearer garbage", id="garbage"),
+        pytest.param("Basic abc", id="wrong-scheme"),
+        pytest.param(999, id="deleted-user"),
     ],
 )
-def test_protected_route_requires_valid_token(client, headers):
-    response = client.get("/protected", headers=headers)
+def test_me_requires_valid_token(client, authorization):
+    if isinstance(authorization, int):
+        headers = bearer(auth.auth_create_access_token(authorization))
+    else:
+        headers = {"Authorization": authorization} if authorization else {}
+
+    response = client.get("/api/v1/auth/me", headers=headers)
     assert (response.status_code, response.json()) == (401, {"code": StatusCode.UNAUTHORIZED})
     assert response.headers["WWW-Authenticate"] == "Bearer"
 
 
-def test_protected_route_gets_current_user(client):
+def test_me_gets_current_user(client):
     user = db.db_create_user("google-sub-a", "a@knu.ac.kr", "냥집사")
     assert isinstance(user, db.User)
-    response = client.get("/protected", headers=bearer(auth.auth_create_access_token(user.id)))
-    assert response.json() == {"id": user.id}
+    response = client.get("/api/v1/auth/me", headers=bearer(auth.auth_create_access_token(user.id)))
+    assert (response.status_code, response.json()) == (
+        200, {"code": StatusCode.SUCCESS, "user": {"id": user.id, "nickname": user.nickname}}
+    )
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "operation", "code"),
+    [
+        ("POST", "/auth/google", "db_get_user_by_google_sub", StatusCode.DATABASE_READ_FAILED),
+        ("POST", "/auth/signup", "db_create_user", StatusCode.DATABASE_SAVE_FAILED),
+        ("GET", "/auth/me", "db_get_user", StatusCode.DATABASE_READ_FAILED),
+        ("GET", "/encyclopedia/list", "db_get_user", StatusCode.DATABASE_READ_FAILED),
+    ],
+)
+def test_auth_database_failure_returns_json(client, google, monkeypatch, method, path, operation, code):
+    user = db.db_create_user("google-sub-a", "a@knu.ac.kr", "냥집사")
+    assert isinstance(user, db.User)
+    headers = bearer(auth.auth_create_access_token(user.id))
+
+    def broken(*_args):
+        raise OperationalError("SQL", {}, OSError("disk I/O error"))
+
+    monkeypatch.setattr(db, operation, broken)
+    bodies = {
+        "/auth/google": {"credential": "google-token"},
+        "/auth/signup": {
+            "signupToken": auth.auth_create_signup_token("new-sub", "new@knu.ac.kr"),
+            "nickname": "신규 사용자",
+        },
+    }
+    response = client.request(method, f"/api/v1{path}", headers=headers, json=bodies.get(path))
+    assert (response.status_code, response.json()) == (500, {"code": code})

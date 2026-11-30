@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 from uuid import uuid4
 
 import pytest
@@ -41,7 +42,7 @@ def set_uploaded_at(image_id: int, uploaded_at: int) -> None:
 
 
 def test_tables_are_strict_and_foreign_keys_on(database):
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection:
         rows = connection.execute(
             "SELECT name, strict FROM pragma_table_list WHERE name IN ('users', 'cats', 'images')"
         ).fetchall()

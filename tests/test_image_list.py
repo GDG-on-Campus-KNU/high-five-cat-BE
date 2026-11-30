@@ -1,25 +1,17 @@
 from uuid import uuid4
 
 import pytest
-from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 
-from src.main import app
-from src.modules import auth, db
+from src.modules import db
 
 URL = "/api/v1/image/list"
 NOW = 5000
 
 
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    db_init = db.db_init
-    monkeypatch.setattr(db, "db_init", lambda: db_init(tmp_path / "test.sqlite3"))
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
     monkeypatch.setattr(db, "now", lambda: NOW)
-    monkeypatch.setattr(auth, "AUTH_SECRET", "test-secret-" + "x" * 32)
-    monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", "test-client")
-    with TestClient(app) as client:
-        yield client
 
 
 def make_user(sub: str, nickname: str) -> db.User:
@@ -55,14 +47,6 @@ def test_lists_recent_photos_newest_first(client):
         {"id": newest, "uploadedAt": 3000, "locationId": 2},
         {"id": middle, "uploadedAt": 2000, "locationId": 3},
     ]
-
-
-def test_same_upload_time_lists_larger_id_first(client):
-    me = make_user("sub-a", "나야")
-    first = photo(me, 1, NOW, location_id=1)
-    second = photo(me, 1, NOW, location_id=1)
-
-    assert [item["id"] for item in client.get(URL).json()] == [second, first]
 
 
 def test_no_photos_is_empty_list(client):

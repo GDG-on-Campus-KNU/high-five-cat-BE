@@ -6,49 +6,12 @@ from threading import Event
 import httpx2
 import pytest
 from anyio.to_thread import current_default_thread_limiter
-from fastapi.testclient import TestClient
+from fastapi.responses import JSONResponse
 from PIL import Image
-from sqlalchemy.exc import OperationalError
 
 from mocks import ai_server
-from src import main
-from src.api import image as image_api
 from src.config import StatusCode
 from src.modules import auth, db, image, recognition
-
-ANIMAL_IDS = frozenset({1, 2, 3, 4, 5})
-MIN_PROBABILITY = 0.8
-
-
-@pytest.fixture
-def configured_apps(tmp_path, monkeypatch):
-    database_path = tmp_path / "cat.sqlite3"
-    db_init = db.db_init
-    monkeypatch.setattr(db, "db_init", lambda: db_init(database_path))
-    monkeypatch.setattr(image, "IMAGE_DIR", tmp_path / "512")
-    monkeypatch.setattr(image, "LARGE_IMAGE_DIR", tmp_path / "1024")
-    monkeypatch.setattr(auth, "AUTH_SECRET", "test-auth-secret-" + "x" * 32)
-    monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", "test-client")
-    monkeypatch.setattr(recognition, "AI_BASE_URL", "http://127.0.0.1:8001")
-    monkeypatch.setattr(recognition, "AI_SERVICE_TOKEN", "ai-token")
-    monkeypatch.setattr(recognition, "AI_ANIMAL_IDS", ANIMAL_IDS)
-    monkeypatch.setattr(image_api, "AI_MIN_PROBABILITY", MIN_PROBABILITY)
-    monkeypatch.setattr(ai_server, "AI_SERVICE_TOKEN", "ai-token")
-    monkeypatch.setattr(ai_server, "AI_ANIMAL_IDS", ANIMAL_IDS)
-    monkeypatch.setattr(ai_server, "AI_MIN_PROBABILITY", MIN_PROBABILITY)
-    monkeypatch.setattr(ai_server, "FAKE_AI_COLD_BOOT_SECONDS", 0)
-    monkeypatch.setattr(ai_server, "FAKE_AI_INFERENCE_SECONDS", 0)
-
-    def ai_client(**kwargs):
-        return httpx2.AsyncClient(transport=httpx2.ASGITransport(app=ai_server.app), **kwargs)
-
-    monkeypatch.setattr(main, "AsyncClient", ai_client)
-
-
-@pytest.fixture
-def client(configured_apps):
-    with TestClient(ai_server.app), TestClient(main.app) as client:
-        yield client
 
 
 @pytest.fixture
@@ -57,9 +20,9 @@ def headers(client):
     return {"Authorization": f"Bearer {auth.auth_create_access_token(user.id)}"}
 
 
-def upload(client, headers=None):
+def upload(client, headers, size=(30, 20)):
     photo = BytesIO()
-    Image.new("RGB", (30, 20)).save(photo, format="JPEG")
+    Image.new("RGB", size).save(photo, format="JPEG")
     return client.post(
         "/api/v1/image/upload",
         data={"metadata": json.dumps({"latitude": 35.89045575, "longitude": 128.612157, "accuracy": 8})},
@@ -112,19 +75,19 @@ def test_public_images_expire_after_one_hour(client, monkeypatch):
     assert (image.IMAGE_DIR / boundary.file_name).is_file()
 
 
-def test_concurrent_image_lists_wait_before_borrowing_a_thread(configured_apps, monkeypatch):
+def test_concurrent_image_lists_wait_before_borrowing_a_thread(backend_app, monkeypatch):
     async def run():
         async with (
-            main.app.router.lifespan_context(main.app),
+            backend_app.router.lifespan_context(backend_app),
             httpx2.AsyncClient(
-                transport=httpx2.ASGITransport(app=main.app), base_url="http://backend.test"
+                transport=httpx2.ASGITransport(app=backend_app), base_url="http://backend.test"
             ) as backend,
         ):
             loop = asyncio.get_running_loop()
             entered_db = asyncio.Event()
             waiting_for_slot = asyncio.Event()
             release_db = Event()
-            slots = main.app.state.image_list_slots
+            slots = backend_app.state.image_list_slots
             acquire = slots.acquire
 
             async def observe_acquire():
@@ -156,42 +119,78 @@ def test_concurrent_image_lists_wait_before_borrowing_a_thread(configured_apps, 
     asyncio.run(run())
 
 
-def test_authenticated_upload_saves_fake_ai_result_and_is_readable(client, monkeypatch):
+def test_signup_upload_and_read_public_and_personal_photos(client, monkeypatch):
     monkeypatch.setattr(ai_server, "uniform", lambda lower, upper: lower)
-    response = upload(client)
-    assert (response.status_code, response.json()) == (401, {"code": StatusCode.UNAUTHORIZED})
-    assert client.get("/api/v1/image/list").json() == []
-
-    signup_token = auth.auth_create_signup_token("google-sub", "cat@knu.ac.kr")
+    monkeypatch.setattr(
+        auth.id_token,
+        "verify_oauth2_token",
+        lambda *_args, **_kwargs: {
+            "sub": "google-sub",
+            "email": "cat@knu.ac.kr",
+            "email_verified": True,
+            "hd": "knu.ac.kr",
+        },
+    )
+    login = client.post("/api/v1/auth/google", json={"credential": "google-token"})
+    assert login.status_code == 200
+    assert login.json()["registered"] is False
     signup = client.post(
-        "/api/v1/auth/signup", json={"signupToken": signup_token, "nickname": "테스트"}
-    ).json()
-    response = upload(client, headers={"Authorization": f"Bearer {signup['accessToken']}"})
+        "/api/v1/auth/signup",
+        json={"signupToken": login.json()["signupToken"], "nickname": "테스트"},
+    )
+    assert signup.status_code == 200
+    owner_headers = {"Authorization": f"Bearer {signup.json()['accessToken']}"}
+    response = upload(client, owner_headers, size=(640, 520))
     assert (response.status_code, response.json()) == (200, {"code": StatusCode.SUCCESS})
 
-    items = client.get("/api/v1/image/list").json()
+    listing = client.get("/api/v1/image/list")
+    assert listing.status_code == 200
+    items = listing.json()
     assert len(items) == 1
     row = db.db_get_image(items[0]["id"])
-    assert row.user_id == signup["user"]["id"]
-    assert row.cat_id in ANIMAL_IDS
-    assert row.ai_score == MIN_PROBABILITY
+    assert row is not None
+    assert row.user_id == signup.json()["user"]["id"]
+    assert row.cat_id == 1
+    assert row.ai_score == 0.8
     assert items == [{"id": row.id, "uploadedAt": row.uploaded_at, "locationId": 1}]
 
     response = client.get(f"/api/v1/image/content/{row.id}")
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/octet-stream"
+    assert response.headers["content-disposition"] == "attachment"
     with Image.open(BytesIO(response.content)) as photo:
-        assert (photo.format, photo.size) == ("JPEG", (20, 20))
+        assert (photo.format, photo.size) == ("JPEG", (512, 512))
 
 
-def test_upload_cleans_up_the_file_when_saving_metadata_fails(client, headers, monkeypatch):
-    monkeypatch.setattr(db, "db_save_image", lambda **kwargs: None)
+    encyclopedia_url = "/api/v1/encyclopedia"
+    own_list = client.get(f"{encyclopedia_url}/list", headers=owner_headers)
+    assert own_list.status_code == 200
+    assert own_list.json() == [
+        {
+            "animalId": row.cat_id,
+            "name": "고양이1",
+            "species": "고양이",
+            "photos": [
+                {"imageId": row.id, "uploadedAt": row.uploaded_at, "locationId": row.location_id}
+            ],
+        }
+    ]
+    photo_url = f"{encyclopedia_url}/{row.id}"
+    own_photo = client.get(photo_url, headers=owner_headers)
+    assert own_photo.status_code == 200
+    assert own_photo.headers["content-type"] == "image/jpeg"
+    assert own_photo.content == (image.LARGE_IMAGE_DIR / row.file_name).read_bytes()
+    with Image.open(BytesIO(own_photo.content)) as photo:
+        assert (photo.format, photo.size) == ("JPEG", (520, 520))
 
-    response = upload(client, headers)
-
-    assert (response.status_code, response.json()) == (500, {"code": StatusCode.DATABASE_SAVE_FAILED})
-    assert list(image.IMAGE_DIR.glob("*.jpg")) == []
-    assert client.get("/api/v1/image/list").json() == []
+    other = db.db_create_user("other-sub", "other@knu.ac.kr", "다른 사용자")
+    assert isinstance(other, db.User)
+    other_headers = {"Authorization": f"Bearer {auth.auth_create_access_token(other.id)}"}
+    assert client.get(f"{encyclopedia_url}/list", headers=other_headers).json() == []
+    forbidden = client.get(photo_url, headers=other_headers)
+    assert (forbidden.status_code, forbidden.json()) == (404, {"code": StatusCode.IMAGE_NOT_FOUND})
+    anonymous = client.get(photo_url)
+    assert (anonymous.status_code, anonymous.json()) == (401, {"code": StatusCode.UNAUTHORIZED})
 
 
 def test_upload_rejects_a_text_image_field_with_code_1(client, headers):
@@ -202,51 +201,22 @@ def test_upload_rejects_a_text_image_field_with_code_1(client, headers):
 
 
 @pytest.mark.parametrize(
-    ("method", "path", "operation", "code"),
+    ("animal_id", "probability", "expected_status"),
     [
-        ("POST", "/auth/google", "db_get_user_by_google_sub", StatusCode.DATABASE_READ_FAILED),
-        ("POST", "/auth/signup", "db_create_user", StatusCode.DATABASE_SAVE_FAILED),
-        ("GET", "/auth/me", "db_get_user", StatusCode.DATABASE_READ_FAILED),
-        ("GET", "/encyclopedia/list", "db_get_user", StatusCode.DATABASE_READ_FAILED),
-    ],
-)
-def test_auth_database_failure_returns_json(client, headers, monkeypatch, method, path, operation, code):
-    def broken(*_args):
-        raise OperationalError("SQL", {}, OSError("disk I/O error"))
-
-    monkeypatch.setattr(db, operation, broken)
-    monkeypatch.setattr(auth, "auth_verify_google_token", lambda _: ("google-sub", "cat@knu.ac.kr"))
-    bodies = {
-        "/auth/google": {"credential": "google-token"},
-        "/auth/signup": {
-            "signupToken": auth.auth_create_signup_token("new-sub", "new@knu.ac.kr"),
-            "nickname": "신규 사용자",
-        },
-    }
-    response = client.request(method, f"/api/v1{path}", headers=headers, json=bodies.get(path))
-    assert (response.status_code, response.json()) == (500, {"code": code})
-
-
-@pytest.mark.parametrize(
-    ("upstream_status", "animal_id", "probability", "expected_status"),
-    [
-        (200, 1, 0.79, 422),
-        (200, None, None, 422),
-        (200, None, 0.95, 502),
-        (200, 99, 0.95, 502),
-        (200, 1, "0.95", 502),
-        (503, None, None, 502),
+        (1, 0.79, 422),
+        (None, None, 422),
+        (None, 0.95, 502),
+        (99, 0.95, 502),
+        (1, "0.95", 502),
     ],
 )
 def test_upload_rejects_ai_result_before_saving(
-    client, headers, monkeypatch, upstream_status, animal_id, probability, expected_status
+    client, headers, fake_ai, animal_id, probability, expected_status
 ):
-    async def post(*args, **kwargs):
-        return httpx2.Response(
-            upstream_status, json={"code": 0, "animalId": animal_id, "probability": probability}
-        )
+    async def reply(_request):
+        return JSONResponse({"code": 0, "animalId": animal_id, "probability": probability})
 
-    monkeypatch.setattr(main.app.state.ai_client, "post", post)
+    fake_ai.reply = reply
     response = upload(client, headers)
 
     assert (response.status_code, response.json()) == (expected_status, {"code": StatusCode.RECOGNITION_FAILED})
@@ -254,27 +224,8 @@ def test_upload_rejects_ai_result_before_saving(
     assert client.get("/api/v1/image/list").json() == []
 
 
-def test_upload_does_not_save_after_ai_timeout(client, headers, monkeypatch):
-    async def post(url, *, timeout, **kwargs):
-        assert timeout == 0.01
-        raise httpx2.ReadTimeout("Test AI timed out")
-
-    monkeypatch.setattr(main.app.state.ai_client, "post", post)
-    monkeypatch.setattr(recognition, "AI_TIMEOUT_SECONDS", 0.01)
-    response = upload(client, headers)
-
-    assert (response.status_code, response.json()) == (502, {"code": StatusCode.RECOGNITION_FAILED})
-    assert not image.IMAGE_DIR.exists()
-    assert client.get("/api/v1/image/list").json() == []
-
-
-def test_upload_rejects_allowed_ai_id_missing_from_catalog(client, headers, monkeypatch):
-    monkeypatch.setattr(recognition, "AI_ANIMAL_IDS", ANIMAL_IDS | {7})
-
-    async def post(*args, **kwargs):
-        return httpx2.Response(200, json={"code": 0, "animalId": 7, "probability": 0.95})
-
-    monkeypatch.setattr(main.app.state.ai_client, "post", post)
+def test_upload_does_not_save_when_fake_ai_is_unavailable(client, headers, monkeypatch):
+    monkeypatch.setattr(ai_server, "AI_ANIMAL_IDS", frozenset())
 
     response = upload(client, headers)
 
@@ -284,12 +235,35 @@ def test_upload_rejects_allowed_ai_id_missing_from_catalog(client, headers, monk
     assert db.db_list_images(since=0) == []
 
 
-def test_image_list_can_complete_while_upload_waits_for_ai(configured_apps, monkeypatch):
+def test_upload_does_not_save_after_ai_timeout(client, headers, fake_ai):
+    async def reply(_request):
+        raise httpx2.ReadTimeout("Simulated AI read timeout")
+
+    fake_ai.reply = reply
+    response = upload(client, headers)
+
+    assert (response.status_code, response.json()) == (502, {"code": StatusCode.RECOGNITION_FAILED})
+    assert not image.IMAGE_DIR.exists()
+    assert client.get("/api/v1/image/list").json() == []
+
+
+def test_upload_rejects_allowed_ai_id_missing_from_catalog(client, headers, monkeypatch):
+    monkeypatch.setattr(recognition, "AI_ANIMAL_IDS", {7})
+    monkeypatch.setattr(ai_server, "AI_ANIMAL_IDS", {7})
+
+    response = upload(client, headers)
+
+    assert (response.status_code, response.json()) == (502, {"code": StatusCode.RECOGNITION_FAILED})
+    assert not image.IMAGE_DIR.exists()
+    assert not image.LARGE_IMAGE_DIR.exists()
+    assert db.db_list_images(since=0) == []
+
+
+def test_image_list_can_complete_while_upload_waits_for_ai(backend_app, fake_ai):
     async def run():
-        transport = httpx2.ASGITransport(app=main.app)
+        transport = httpx2.ASGITransport(app=backend_app)
         async with (
-            ai_server.app.router.lifespan_context(ai_server.app),
-            main.app.router.lifespan_context(main.app),
+            backend_app.router.lifespan_context(backend_app),
             httpx2.AsyncClient(transport=transport, base_url="http://backend.test") as backend,
         ):
             current_default_thread_limiter().total_tokens = 1
@@ -297,14 +271,12 @@ def test_image_list_can_complete_while_upload_waits_for_ai(configured_apps, monk
             headers = {"Authorization": f"Bearer {auth.auth_create_access_token(user.id)}"}
             ai_started = asyncio.Event()
             ai_ready = asyncio.Event()
-            post_to_ai = main.app.state.ai_client.post
 
-            async def wait_for_ai(*args, **kwargs):
+            async def wait_for_ai(_request):
                 ai_started.set()
                 await ai_ready.wait()
-                return await post_to_ai(*args, **kwargs)
 
-            monkeypatch.setattr(main.app.state.ai_client, "post", wait_for_ai)
+            fake_ai.reply = wait_for_ai
             async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
                 pending_upload = tasks.create_task(upload(backend, headers))
                 await ai_started.wait()

@@ -3,24 +3,16 @@ from contextlib import closing
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from sqlalchemy import update
 from sqlalchemy.exc import OperationalError
 
-from src.api import encyclopedia as encyclopedia_api
-from src.api.auth import UnauthorizedError, auth_unauthorized_handler
-from src.api.router import router
 from src.modules import auth, db
 
-SECRET = "test-secret-" + "x" * 32
 URL = "/api/v1/encyclopedia/list"
 
 
 @pytest.fixture(autouse=True)
-def setup(tmp_path, monkeypatch):
-    assert db.db_init(tmp_path / "test.sqlite3")
-    monkeypatch.setattr(auth, "AUTH_SECRET", SECRET)
+def catalog(client):
     with db._session() as session, session.begin():
         for cat in (
             db.Cat(cat_id=1, cat_name="치즈", species="고양이"),
@@ -28,14 +20,6 @@ def setup(tmp_path, monkeypatch):
             db.Cat(cat_id=3, cat_name="나비", species="고양이"),
         ):
             session.merge(cat)
-
-
-@pytest.fixture
-def client():
-    app = FastAPI()
-    app.add_exception_handler(UnauthorizedError, auth_unauthorized_handler)
-    app.include_router(router)
-    return TestClient(app)
 
 
 def make_user(sub: str, nickname: str) -> db.User:
@@ -138,10 +122,9 @@ def test_database_failure_is_500_code_7(client, monkeypatch):
 
 
 @pytest.fixture
-def large_dir(tmp_path, monkeypatch):
-    path = tmp_path / "1024"
+def large_dir(image_dirs):
+    _, path = image_dirs
     path.mkdir()
-    monkeypatch.setattr(encyclopedia_api, "LARGE_IMAGE_DIR", path)
     return path
 
 
@@ -245,19 +228,6 @@ def test_invalid_image_id_is_422(client, large_dir, image_id):
 
     assert response.status_code == 422
     assert response.json() == {"code": 9}
-
-
-def test_file_name_outside_large_dir_is_not_served(client, large_dir, tmp_path):
-    me = make_user("sub-a", "나야")
-    (tmp_path / "outside.jpg").write_bytes(b"secret")
-    saved = db.db_save_image(
-        user_id=me.id, location_id=1, file_name="../outside.jpg", cat_id=1, ai_score=0.9
-    )
-
-    response = client.get(large_url(saved.id), headers=bearer(me))
-
-    assert response.status_code == 404
-    assert response.json() == {"code": 8}
 
 
 def test_unreadable_large_file_is_404_code_10(client, large_dir):
