@@ -32,6 +32,7 @@ async def main_lifespan(app: FastAPI):
     db.db_verify_reference_ids(location_ids)
 
     app.state.image_list_slots = Semaphore(1)
+    app.state.encyclopedia_list_slots = Semaphore(1)
     app.state.image_normalization_slots = Semaphore(2)
     app.state.image_save_slots = Semaphore(1)
     async with AsyncClient(trust_env=False) as ai_client:

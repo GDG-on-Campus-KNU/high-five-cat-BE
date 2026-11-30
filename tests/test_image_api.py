@@ -75,7 +75,16 @@ def test_public_images_expire_after_one_hour(client, monkeypatch):
     assert (image.IMAGE_DIR / boundary.file_name).is_file()
 
 
-def test_concurrent_image_lists_wait_before_borrowing_a_thread(backend_app, monkeypatch):
+@pytest.mark.parametrize(
+    ("path", "db_operation", "slot_name"),
+    [
+        ("/api/v1/image/list", "db_list_images", "image_list_slots"),
+        ("/api/v1/encyclopedia/list", "db_list_encyclopedia", "encyclopedia_list_slots"),
+    ],
+)
+def test_concurrent_list_requests_wait_before_borrowing_a_thread(
+    backend_app, monkeypatch, path, db_operation, slot_name
+):
     async def run():
         async with (
             backend_app.router.lifespan_context(backend_app),
@@ -83,11 +92,14 @@ def test_concurrent_image_lists_wait_before_borrowing_a_thread(backend_app, monk
                 transport=httpx2.ASGITransport(app=backend_app), base_url="http://backend.test"
             ) as backend,
         ):
+            user = db.db_create_user("list-owner", "owner@knu.ac.kr", "사진 주인")
+            assert isinstance(user, db.User)
+            headers = {"Authorization": f"Bearer {auth.auth_create_access_token(user.id)}"}
             loop = asyncio.get_running_loop()
             entered_db = asyncio.Event()
             waiting_for_slot = asyncio.Event()
             release_db = Event()
-            slots = backend_app.state.image_list_slots
+            slots = getattr(backend_app.state, slot_name)
             acquire = slots.acquire
 
             async def observe_acquire():
@@ -95,22 +107,23 @@ def test_concurrent_image_lists_wait_before_borrowing_a_thread(backend_app, monk
                     waiting_for_slot.set()
                 return await acquire()
 
-            def list_images(*, since):
+            def blocked_list(*_args, **_kwargs):
                 loop.call_soon_threadsafe(entered_db.set)
                 assert release_db.wait(timeout=3)
                 return []
 
             monkeypatch.setattr(slots, "acquire", observe_acquire)
-            monkeypatch.setattr(db, "db_list_images", list_images)
+            monkeypatch.setattr(db, db_operation, blocked_list)
 
             async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
                 try:
-                    first = tasks.create_task(backend.get("/api/v1/image/list"))
+                    first = tasks.create_task(backend.get(path, headers=headers))
                     await entered_db.wait()
-                    second = tasks.create_task(backend.get("/api/v1/image/list"))
+                    second = tasks.create_task(backend.get(path, headers=headers))
                     await waiting_for_slot.wait()
                     limiter = current_default_thread_limiter().statistics()
                     assert (limiter.borrowed_tokens, limiter.tasks_waiting) == (1, 0)
+                    assert (await backend.get("/api/v1/area/list")).status_code == 200
                 finally:
                     release_db.set()
 

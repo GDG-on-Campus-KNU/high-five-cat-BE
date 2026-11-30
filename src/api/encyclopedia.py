@@ -1,7 +1,8 @@
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Path, Response, status
+from fastapi import APIRouter, Path, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -15,9 +16,14 @@ router = APIRouter(prefix="/encyclopedia")
 
 
 @router.get("/list")
-def encyclopedia_list(user: CurrentUser):
+async def encyclopedia_list(request: Request, user: CurrentUser) -> JSONResponse:
+    async with request.app.state.encyclopedia_list_slots:
+        return await run_in_threadpool(_encyclopedia_list_response, user.id)
+
+
+def _encyclopedia_list_response(user_id: int) -> JSONResponse:
     try:
-        rows = db.db_list_encyclopedia(user.id)
+        rows = db.db_list_encyclopedia(user_id)
 
     except SQLAlchemyError:
         logger.exception("Failed to read the encyclopedia")
@@ -27,21 +33,19 @@ def encyclopedia_list(user: CurrentUser):
         )
 
     entries: dict[int, dict] = {}
-    for cat, photo in rows:
-        entry = entries.setdefault(
-            cat.cat_id,
-            {
-                "animalId": cat.cat_id,
-                "name": cat.cat_name,
-                "species": cat.species,
+    for cat_id, name, species, image_id, uploaded_at, location_id in rows:
+        if cat_id not in entries:
+            entries[cat_id] = {
+                "animalId": cat_id,
+                "name": name,
+                "species": species,
                 "photos": [],
-            },
-        )
-        entry["photos"].append(
-            {"imageId": photo.id, "uploadedAt": photo.uploaded_at, "locationId": photo.location_id}
+            }
+        entries[cat_id]["photos"].append(
+            {"imageId": image_id, "uploadedAt": uploaded_at, "locationId": location_id}
         )
 
-    return list(entries.values())
+    return JSONResponse(list(entries.values()))
 
 
 @router.get("/{imageId}", response_class=Response)
