@@ -3,6 +3,7 @@
 /.env
 /data
 /512
+/1024
 
 *.pyc
 skills-lock.json

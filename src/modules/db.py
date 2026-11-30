@@ -55,6 +55,18 @@ class User(Base):
     )
 
 
+class Cat(Base):
+    """도감에 정식 등록된 고양이. 사진(images) 여러 장이 고양이 한 마리를 가리킨다 (N:1)."""
+
+    __tablename__ = "cats"
+
+    cat_id: Mapped[int] = mapped_column(primary_key=True)  # AI 서버가 주는 animalId와 같은 값
+    cat_name: Mapped[str]
+    species: Mapped[str]
+
+    __table_args__ = ({"sqlite_strict": True},)
+
+
 class Image(Base):
     __tablename__ = "images"
 
@@ -62,7 +74,7 @@ class Image(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id")) #로그인한 유저만 업로드 가능 -> users.id 항상존재
     # 업로드 API는 AI가 고양이를 판별하고 점수가 AI_MIN_PROBABILITY 이상인 사진만 저장한다.
     # 모르는 고양이 사진은 저장하지 않으므로 cat_id와 ai_score는 항상 값이 있다.
-    cat_id: Mapped[int]
+    cat_id: Mapped[int] = mapped_column(ForeignKey("cats.cat_id"))
     ai_score: Mapped[float]
 
     location_id: Mapped[int]
@@ -260,3 +272,18 @@ def db_list_cat_images(user_id: int, cat_id: int) -> list[Image]:
     )
     with _session() as session:
         return list(session.scalars(stmt))
+
+
+def db_list_encyclopedia(user_id: int) -> list[tuple[Cat, Image]]:
+    """내 도감 목록: 내가 찍은 사진과 그 사진의 정식 등록 고양이.
+
+    고양이 ID 오름차순, 같은 고양이 안에서는 최신 사진부터 (시각이 같으면 사진 ID가 큰 것부터).
+    """
+    stmt = (
+        select(Cat, Image)
+        .join(Image, Image.cat_id == Cat.cat_id)
+        .where(Image.user_id == user_id)
+        .order_by(Cat.cat_id, Image.uploaded_at.desc(), Image.id.desc())
+    )
+    with _session() as session:
+        return [(cat, image) for cat, image in session.execute(stmt)]

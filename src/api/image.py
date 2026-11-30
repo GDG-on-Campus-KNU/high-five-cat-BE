@@ -81,7 +81,7 @@ async def image_upload(
             content={"code": StatusCode.LOCATION_CHECK_FAILED.value},
         )
 
-    result = await recognition.recognition_identify(request.app.state.ai_client, normalized)
+    result = await recognition.recognition_identify(request.app.state.ai_client, normalized.thumbnail)
     if result is None:
         return JSONResponse(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -117,7 +117,13 @@ async def image_upload(
 
 
 def _image_save_upload(
-    normalized: bytes, *, user_id: int, location_id: int, cat_id: int, ai_score: float, uploaded_at: int
+    normalized: image.NormalizedImage,
+    *,
+    user_id: int,
+    location_id: int,
+    cat_id: int,
+    ai_score: float,
+    uploaded_at: int,
 ) -> StatusCode:
     image_path = image.image_save(normalized)
     if image_path is None:

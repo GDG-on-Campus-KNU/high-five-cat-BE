@@ -61,10 +61,11 @@ def assert_clean_jpeg(data: bytes) -> Image.Image:
     return result
 
 
-def test_jpeg_metadata_is_removed_and_orientation_applied():
-    data = image_normalize(BytesIO(jpeg_with_metadata()), "IMG_0001.jpg")
+@pytest.mark.parametrize("rendition", ["thumbnail", "large"])
+def test_jpeg_metadata_is_removed_and_orientation_applied(rendition):
+    normalized = image_normalize(BytesIO(jpeg_with_metadata()), "IMG_0001.jpg")
 
-    result = assert_clean_jpeg(data)
+    result = assert_clean_jpeg(getattr(normalized, rendition))
     # Rotated to 20x40 portrait by the EXIF orientation before it was dropped, then center-cropped.
     assert result.size == (20, 20)
     red, _, blue = result.getpixel((10, 3))  # the red left half is now on top
@@ -75,28 +76,30 @@ def test_jpeg_metadata_is_removed_and_orientation_applied():
 
 @pytest.mark.parametrize("filename", ["IMG_0002.HEIC", "img_0002.heic"])
 def test_heic_becomes_jpeg_without_metadata(filename):
-    data = image_normalize(BytesIO(heic_with_metadata()), filename)
+    normalized = image_normalize(BytesIO(heic_with_metadata()), filename)
 
-    result = assert_clean_jpeg(data)
-    assert result.size == (20, 20)  # 40x20 center-cropped, not enlarged
+    for data in (normalized.thumbnail, normalized.large):
+        assert assert_clean_jpeg(data).size == (20, 20)  # 40x20 center-cropped, not enlarged
 
 
 @pytest.mark.parametrize(
-    ("size", "expected"),
+    ("size", "thumbnail", "large"),
     [
-        ((1000, 800), (512, 512)),  # larger: cropped to 800x800, shrunk
-        ((600, 2000), (512, 512)),
-        ((512, 700), (512, 512)),  # crop alone reaches 512
-        ((300, 200), (200, 200)),  # smaller: cropped only, never enlarged
-        ((100, 100), (100, 100)),
+        ((2000, 1500), 512, 1024),  # cropped to 1500x1500, both shrunk
+        ((1000, 800), 512, 800),  # large keeps the 800 crop, thumbnail shrinks
+        ((600, 2000), 512, 600),
+        ((512, 700), 512, 512),  # crop alone reaches 512
+        ((300, 200), 200, 200),  # smaller: cropped only, never enlarged
+        ((100, 100), 100, 100),
     ],
 )
-def test_output_is_square_and_at_most_512(size, expected):
+def test_outputs_are_squares_within_their_limits(size, thumbnail, large):
     out = BytesIO()
     Image.new("RGB", size, (200, 100, 50)).save(out, format="JPEG")
 
-    result = assert_clean_jpeg(image_normalize(BytesIO(out.getvalue()), "photo.jpg"))
-    assert result.size == expected
+    normalized = image_normalize(BytesIO(out.getvalue()), "photo.jpg")
+    assert assert_clean_jpeg(normalized.thumbnail).size == (thumbnail, thumbnail)
+    assert assert_clean_jpeg(normalized.large).size == (large, large)
 
 
 @pytest.mark.parametrize("filename", ["photo.JPG", "photo.jpeg", "photo.JPEG"])
