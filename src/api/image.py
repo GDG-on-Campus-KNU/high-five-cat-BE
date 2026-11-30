@@ -1,9 +1,12 @@
 from typing import Annotated
 
-from fastapi import APIRouter, File, Form, Request, Response, UploadFile, status
+from fastapi import APIRouter, File, Form, Path, Request, Response, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.exceptions import HTTPException
 
 from ..config import AI_MIN_PROBABILITY, GPS_ACCURACY_THRESHOLD, RECENT_IMAGE_WINDOW_SECONDS, StatusCode
 from ..modules import area, db, image, recognition
@@ -12,7 +15,28 @@ from .auth import CurrentUser
 router = APIRouter(prefix="/image")
 
 
+def image_invalid_upload_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"code": StatusCode.INVALID_UPLOAD.value},
+    )
+
+
+async def image_request_validation_handler(request: Request, exc: RequestValidationError) -> Response:
+    if request.scope.get("endpoint") is image_upload:
+        return image_invalid_upload_response()
+    return await request_validation_exception_handler(request, exc)
+
+
+async def image_upload_http_exception_handler(request: Request, exc: HTTPException) -> Response:
+    if request.scope.get("endpoint") is image_upload and exc.status_code == status.HTTP_400_BAD_REQUEST:
+        return image_invalid_upload_response()
+    return await http_exception_handler(request, exc)
+
+
 class ImageUploadMetadata(BaseModel):
+    model_config = ConfigDict(strict=True, allow_inf_nan=False)
+
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     accuracy: float = Field(ge=0)
@@ -39,7 +63,7 @@ async def image_list(request: Request):
         )
 
     return [
-        {"id": image_id, "uploadedAt": uploaded_at, "locationId": location_id}
+        {"imageId": image_id, "uploadedAt": uploaded_at, "locationId": location_id}
         for image_id, uploaded_at, location_id in rows
     ]
 
@@ -54,10 +78,7 @@ async def image_upload(
     uploaded_at = db.now()
     parsed = image_parse_metadata(metadata)
     if parsed is None or upload is None:
-        return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            content={"code": StatusCode.INVALID_UPLOAD.value},
-        )
+        return image_invalid_upload_response()
 
     if parsed.accuracy > GPS_ACCURACY_THRESHOLD:
         return JSONResponse(
@@ -69,10 +90,7 @@ async def image_upload(
         normalized = await run_in_threadpool(image.image_normalize, upload.file, upload.filename)
     await upload.close()
     if normalized is None:
-        return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            content={"code": StatusCode.INVALID_UPLOAD.value},
-        )
+        return image_invalid_upload_response()
 
     location_id = area.area_check_location(parsed.latitude, parsed.longitude)
     if location_id is None:
@@ -82,6 +100,16 @@ async def image_upload(
         )
 
     result = await recognition.recognition_identify(request.app.state.ai_client, normalized.thumbnail)
+    if result is not None and result.animal_id is not None:
+        registered = await run_in_threadpool(db.db_cat_exists, result.animal_id)
+        if registered is None:
+            return JSONResponse(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                content={"code": StatusCode.DATABASE_READ_FAILED.value},
+            )
+        if not registered:
+            result = None
+
     if result is None:
         return JSONResponse(
             status_code=status.HTTP_502_BAD_GATEWAY,
@@ -99,7 +127,7 @@ async def image_upload(
         )
 
     async with request.app.state.image_save_slots:
-        code = await run_in_threadpool(
+        saved = await run_in_threadpool(
             _image_save_upload,
             normalized,
             user_id=user.id,
@@ -108,12 +136,12 @@ async def image_upload(
             ai_score=result.probability,
             uploaded_at=uploaded_at,
         )
-    if code != StatusCode.SUCCESS:
+    if isinstance(saved, StatusCode):
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"code": code.value},
+            content={"code": saved.value},
         )
-    return {"code": code.value}
+    return {"code": StatusCode.SUCCESS.value, "imageId": saved.id, "animalId": saved.cat_id}
 
 
 def _image_save_upload(
@@ -124,43 +152,49 @@ def _image_save_upload(
     cat_id: int,
     ai_score: float,
     uploaded_at: int,
-) -> StatusCode:
+) -> db.Image | StatusCode:
     image_path = image.image_save(normalized)
     if image_path is None:
         return StatusCode.IMAGE_SAVE_FAILED
 
-    if db.db_save_image(
+    saved = db.db_save_image(
         user_id=user_id,
         location_id=location_id,
         file_name=image_path,
         cat_id=cat_id,
         ai_score=ai_score,
         uploaded_at=uploaded_at,
-    ) is None:
+    )
+    if saved is None:
         image.image_delete(image_path)
         return StatusCode.DATABASE_SAVE_FAILED
 
-    return StatusCode.SUCCESS
+    return saved
 
 
-@router.get("/content/{id}", response_class=Response)
-def image_content(id: str):
+@router.get("/content/{imageId}", response_class=Response)
+def image_content(image_id: Annotated[str, Path(alias="imageId")]):
     try:
-        image_id = int(id)
+        parsed_id = int(image_id)
 
     except ValueError:
-        image_id = None
+        parsed_id = None
 
-    if image_id is None or image_id < 0:
+    if parsed_id is None or parsed_id < 0:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={"code": StatusCode.INVALID_IMAGE_ID.value},
         )
 
-    result = image.image_content(image_id, since=db.now() - RECENT_IMAGE_WINDOW_SECONDS)
+    result = image.image_content(parsed_id, since=db.now() - RECENT_IMAGE_WINDOW_SECONDS)
     if isinstance(result, StatusCode):
+        http_status = (
+            status.HTTP_500_INTERNAL_SERVER_ERROR
+            if result == StatusCode.DATABASE_READ_FAILED
+            else status.HTTP_404_NOT_FOUND
+        )
         return JSONResponse(
-            status_code=status.HTTP_404_NOT_FOUND,
+            status_code=http_status,
             content={"code": result.value},
         )
 

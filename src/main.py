@@ -2,10 +2,20 @@ from asyncio import Semaphore
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from httpx2 import AsyncClient
+from starlette.exceptions import HTTPException
+from starlette.middleware.cors import CORSMiddleware
 
-from .api.auth import UnauthorizedError, auth_unauthorized_handler
+from .api.auth import (
+    AuthDatabaseError,
+    UnauthorizedError,
+    auth_database_error_handler,
+    auth_unauthorized_handler,
+)
+from .api.image import image_request_validation_handler, image_upload_http_exception_handler
 from .api.router import router
+from .config import CORS_ORIGINS
 from .modules import area, auth, db
 
 
@@ -30,5 +40,15 @@ async def main_lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=main_lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
+    expose_headers=["Content-Disposition", "WWW-Authenticate"],
+)
 app.add_exception_handler(UnauthorizedError, auth_unauthorized_handler)
+app.add_exception_handler(AuthDatabaseError, auth_database_error_handler)
+app.add_exception_handler(RequestValidationError, image_request_validation_handler)
+app.add_exception_handler(HTTPException, image_upload_http_exception_handler)
 app.include_router(router)

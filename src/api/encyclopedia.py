@@ -1,6 +1,7 @@
 import logging
+from typing import Annotated
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Path, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -27,14 +28,12 @@ def encyclopedia_list(user: CurrentUser):
 
     entries: dict[int, dict] = {}
     for cat, photo in rows:
-        # 고양이별 첫 행이 가장 최신 사진이므로 대표 사진이 된다.
         entry = entries.setdefault(
             cat.cat_id,
             {
                 "animalId": cat.cat_id,
                 "name": cat.cat_name,
                 "species": cat.species,
-                "thumbnailImageId": photo.id,
                 "photos": [],
             },
         )
@@ -45,8 +44,8 @@ def encyclopedia_list(user: CurrentUser):
     return list(entries.values())
 
 
-@router.get("/{image_id}", response_class=Response)
-def encyclopedia_image(image_id: str, user: CurrentUser):
+@router.get("/{imageId}", response_class=Response)
+def encyclopedia_image(image_id: Annotated[str, Path(alias="imageId")], user: CurrentUser):
     try:
         parsed_id = int(image_id)
 
@@ -60,7 +59,7 @@ def encyclopedia_image(image_id: str, user: CurrentUser):
         )
 
     try:
-        row = db.db_get_image(parsed_id)
+        row = db.db_get_encyclopedia_image(parsed_id, user.id)
 
     except OverflowError:
         row = None
@@ -72,8 +71,7 @@ def encyclopedia_image(image_id: str, user: CurrentUser):
             content={"code": StatusCode.DATABASE_READ_FAILED.value},
         )
 
-    # 내 사진이면서 정식 등록 고양이와 연결된 사진만 내 도감에 보인다.
-    if row is None or row.user_id != user.id or row.cat_id is None:
+    if row is None:
         return JSONResponse(
             status_code=status.HTTP_404_NOT_FOUND,
             content={"code": StatusCode.IMAGE_NOT_FOUND.value},

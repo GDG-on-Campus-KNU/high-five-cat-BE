@@ -11,8 +11,16 @@ IMAGE_DIR = Path(environ.get("CAT_IMAGE_DIR", PROJECT_DIR / "512"))
 IMAGE_SIZE = 512
 # The encyclopedia's large copy of each upload: LARGE_IMAGE_DIR/<same file name as in IMAGE_DIR>.
 LARGE_IMAGE_DIR = Path(environ.get("CAT_LARGE_IMAGE_DIR", PROJECT_DIR / "1024"))
-LARGE_IMAGE_SIZE = 1024
+LARGE_IMAGE_SIZE = 2048
 RECENT_IMAGE_WINDOW_SECONDS = 60 * 60
+CORS_ORIGINS = tuple(
+    origin.strip()
+    for origin in environ.get(
+        "CAT_CORS_ORIGINS",
+        "http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173",
+    ).split(",")
+    if origin.strip()
+)
 # Uploads whose client-reported GPS error radius (meters) exceeds this are rejected.
 GPS_ACCURACY_THRESHOLD = 10.0
 GOOGLE_CLIENT_ID = environ.get("GOOGLE_CLIENT_ID", "")

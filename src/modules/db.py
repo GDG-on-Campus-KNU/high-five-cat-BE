@@ -16,6 +16,7 @@ from sqlalchemy import (
     func,
     select,
 )
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
@@ -110,7 +111,16 @@ def db_init(db_path: Path = DB_PATH) -> bool:
         with engine.connect() as connection:
             connection.exec_driver_sql("PRAGMA journal_mode = WAL")
 
-        Base.metadata.create_all(engine)
+        with engine.begin() as connection:
+            Base.metadata.create_all(connection)
+            seed_cats = insert(Cat).on_conflict_do_nothing(index_elements=[Cat.cat_id])
+            connection.execute(
+                seed_cats,
+                [
+                    {"cat_id": cat_id, "cat_name": f"고양이{cat_id}", "species": "고양이"}
+                    for cat_id in range(1, 6)
+                ],
+            )
 
     except (OSError, SQLAlchemyError):
         logger.exception("Failed to initialize database")
@@ -165,8 +175,12 @@ def db_get_user(user_id: int) -> User | None:
 def db_create_user(google_sub: str, email: str, nickname: str) -> User | StatusCode:
     """닉네임 제출 시 호출 (임시 가입 토큰에서 google_sub, email을 꺼내서
     """
+    nickname = nickname.strip()
+    if not 2 <= len(nickname) <= 20:
+        return StatusCode.INVALID_NICKNAME
+
     with _session() as session:
-        user = User(google_sub=google_sub, email=email, nickname=nickname.strip())
+        user = User(google_sub=google_sub, email=email, nickname=nickname)
         session.add(user)
         try:
             session.commit()
@@ -177,12 +191,21 @@ def db_create_user(google_sub: str, email: str, nickname: str) -> User | StatusC
             if existing is not None:
                 return existing
 
-            if session.scalar(select(User.id).where(User.nickname == nickname.strip())):
+            if session.scalar(select(User.id).where(User.nickname == nickname)):
                 return StatusCode.NICKNAME_DUPLICATED
 
             return StatusCode.INVALID_NICKNAME
 
         return user
+
+
+def db_cat_exists(cat_id: int) -> bool | None:
+    try:
+        with _session() as session:
+            return session.get(Cat, cat_id) is not None
+    except SQLAlchemyError:
+        logger.exception("Failed to check whether a cat is registered")
+        return None
 
 
 # Image 
@@ -272,6 +295,16 @@ def db_list_cat_images(user_id: int, cat_id: int) -> list[Image]:
     )
     with _session() as session:
         return list(session.scalars(stmt))
+
+
+def db_get_encyclopedia_image(image_id: int, user_id: int) -> Image | None:
+    stmt = (
+        select(Image)
+        .join(Cat, Image.cat_id == Cat.cat_id)
+        .where(Image.id == image_id, Image.user_id == user_id)
+    )
+    with _session() as session:
+        return session.scalar(stmt)
 
 
 def db_list_encyclopedia(user_id: int) -> list[tuple[Cat, Image]]:

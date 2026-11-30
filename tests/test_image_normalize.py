@@ -85,7 +85,8 @@ def test_heic_becomes_jpeg_without_metadata(filename):
 @pytest.mark.parametrize(
     ("size", "thumbnail", "large"),
     [
-        ((2000, 1500), 512, 1024),  # cropped to 1500x1500, both shrunk
+        ((2560, 2160), 512, 2048),  # cropped to 2160x2160, both shrunk
+        ((2000, 1500), 512, 1500),  # large keeps the 1500 crop
         ((1000, 800), 512, 800),  # large keeps the 800 crop, thumbnail shrinks
         ((600, 2000), 512, 600),
         ((512, 700), 512, 512),  # crop alone reaches 512

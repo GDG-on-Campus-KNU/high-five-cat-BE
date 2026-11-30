@@ -22,3 +22,15 @@ def test_area_check_location(
     latitude: float, longitude: float, expected_location_id: int | None
 ):
     assert area_check_location(latitude, longitude) == expected_location_id
+
+
+def test_public_area_list_serves_campus_geojson(client):
+    response = client.get("/api/v1/area/list")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/geo+json"
+    campus = response.json()
+    assert campus["type"] == "FeatureCollection"
+    assert {1, 85, 116} <= {
+        feature["properties"]["locationId"] for feature in campus["features"]
+    }
