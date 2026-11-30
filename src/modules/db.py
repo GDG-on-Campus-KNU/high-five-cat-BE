@@ -195,6 +195,15 @@ def db_create_user(google_sub: str, email: str, nickname: str) -> User | StatusC
         return user
 
 
+def db_cat_exists(cat_id: int) -> bool | None:
+    try:
+        with _session() as session:
+            return session.get(Cat, cat_id) is not None
+    except SQLAlchemyError:
+        logger.exception("Failed to check whether a cat is registered")
+        return None
+
+
 # Image 
 def db_save_image(
     *,

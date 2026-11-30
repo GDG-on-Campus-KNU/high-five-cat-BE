@@ -82,6 +82,16 @@ async def image_upload(
         )
 
     result = await recognition.recognition_identify(request.app.state.ai_client, normalized.thumbnail)
+    if result is not None and result.animal_id is not None:
+        registered = await run_in_threadpool(db.db_cat_exists, result.animal_id)
+        if registered is None:
+            return JSONResponse(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                content={"code": StatusCode.DATABASE_READ_FAILED.value},
+            )
+        if not registered:
+            result = None
+
     if result is None:
         return JSONResponse(
             status_code=status.HTTP_502_BAD_GATEWAY,

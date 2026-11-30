@@ -234,6 +234,22 @@ def test_upload_does_not_save_after_ai_timeout(client, headers, monkeypatch):
     assert client.get("/api/v1/image/list").json() == []
 
 
+def test_upload_rejects_allowed_ai_id_missing_from_catalog(client, headers, monkeypatch):
+    monkeypatch.setattr(recognition, "AI_ANIMAL_IDS", ANIMAL_IDS | {7})
+
+    async def post(*args, **kwargs):
+        return httpx2.Response(200, json={"code": 0, "animalId": 7, "probability": 0.95})
+
+    monkeypatch.setattr(main.app.state.ai_client, "post", post)
+
+    response = upload(client, headers)
+
+    assert (response.status_code, response.json()) == (502, {"code": StatusCode.RECOGNITION_FAILED})
+    assert not image.IMAGE_DIR.exists()
+    assert not image.LARGE_IMAGE_DIR.exists()
+    assert db.db_list_images(since=0) == []
+
+
 def test_image_list_can_complete_while_upload_waits_for_ai(configured_apps, monkeypatch):
     async def run():
         transport = httpx2.ASGITransport(app=main.app)
