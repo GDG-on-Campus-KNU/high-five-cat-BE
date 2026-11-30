@@ -55,12 +55,24 @@ class User(Base):
     )
 
 
+class Cat(Base):
+    """도감에 정식 등록된 고양이. 사진(images) 여러 장이 고양이 한 마리를 가리킨다 (N:1)."""
+
+    __tablename__ = "cats"
+
+    cat_id: Mapped[int] = mapped_column(primary_key=True)  # AI 서버가 주는 animalId와 같은 값
+    cat_name: Mapped[str]
+    species: Mapped[str]
+
+    __table_args__ = ({"sqlite_strict": True},)
+
+
 class Image(Base):
     __tablename__ = "images"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id")) #로그인한 유저만 업로드 가능 -> users.id 항상존재
-    cat_id: Mapped[int | None]  # None이면 AI가 모르는 고양이로 판별
+    cat_id: Mapped[int | None] = mapped_column(ForeignKey("cats.cat_id"))  # None이면 AI가 모르는 고양이로 판별
     # 모르는 고양이 기준값을 정할 근거로 사용
     # 맞힌 사진의 점수 분포도 봐야 하므로 모든 사진에 저장
     ai_score: Mapped[float | None]

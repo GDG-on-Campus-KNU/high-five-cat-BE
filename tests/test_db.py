@@ -8,10 +8,18 @@ from src.config import StatusCode
 from src.modules import db
 
 
+REGISTERED_CATS = {1: "치즈", 2: "콩이", 3: "나비"}
+
+
 @pytest.fixture(autouse=True)
 def database(tmp_path):
     path = tmp_path / "test.sqlite3"
     assert db.db_init(path)
+    with db._session() as session, session.begin():
+        session.add_all(
+            db.Cat(cat_id=cat_id, cat_name=name, species="고양이")
+            for cat_id, name in REGISTERED_CATS.items()
+        )
     return path
 
 
@@ -43,11 +51,11 @@ def set_uploaded_at(image_id: int, uploaded_at: int) -> None:
 def test_tables_are_strict_and_foreign_keys_on(database):
     with sqlite3.connect(database) as connection:
         rows = connection.execute(
-            "SELECT name, strict FROM pragma_table_list WHERE name IN ('users', 'images')"
+            "SELECT name, strict FROM pragma_table_list WHERE name IN ('users', 'cats', 'images')"
         ).fetchall()
         strict = dict(rows)
 
-    assert strict == {"users": 1, "images": 1}
+    assert strict == {"users": 1, "cats": 1, "images": 1}
 
     with db._session() as session:
         assert session.connection().exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
@@ -102,6 +110,27 @@ def test_save_image_known_and_unknown_cat():
     assert unknown.cat_id is None
     assert unknown.ai_score == pytest.approx(0.31)
     assert known.uploaded_at > 0
+
+
+def test_save_image_rejects_unregistered_cat():
+    user = make_user()
+    assert (
+        db.db_save_image(user_id=user.id, location_id=1, file_name="x.jpg", cat_id=99, ai_score=0.9)
+        is None
+    )
+
+
+def test_many_images_point_to_one_cat():
+    me = make_user("sub-a", "나야")
+    other = make_user("sub-b", "남이")
+    images = [make_image(me, cat_id=2), make_image(me, cat_id=2), make_image(other, cat_id=2)]
+
+    with db._session() as session:
+        cat = session.get(db.Cat, 2)
+        cat_ids = {session.get(db.Image, image.id).cat_id for image in images}
+
+    assert (cat.cat_name, cat.species) == ("콩이", "고양이")
+    assert cat_ids == {2}
 
 
 def test_save_image_requires_existing_user():
