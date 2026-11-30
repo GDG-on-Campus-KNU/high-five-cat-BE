@@ -20,13 +20,12 @@ def setup(tmp_path, monkeypatch):
     assert db.db_init(tmp_path / "test.sqlite3")
     monkeypatch.setattr(auth, "AUTH_SECRET", SECRET)
     with db._session() as session, session.begin():
-        session.add_all(
-            [
-                db.Cat(cat_id=1, cat_name="치즈", species="고양이"),
-                db.Cat(cat_id=2, cat_name="콩이", species="고양이"),
-                db.Cat(cat_id=3, cat_name="나비", species="고양이"),
-            ]
-        )
+        for cat in (
+            db.Cat(cat_id=1, cat_name="치즈", species="고양이"),
+            db.Cat(cat_id=2, cat_name="콩이", species="고양이"),
+            db.Cat(cat_id=3, cat_name="나비", species="고양이"),
+        ):
+            session.merge(cat)
 
 
 @pytest.fixture
@@ -155,6 +154,29 @@ def store_large(large_dir, image_id: int, data: bytes = b"\xff\xd8large-jpeg\xff
 
 def large_url(image_id: int | str) -> str:
     return f"/api/v1/encyclopedia/{image_id}"
+
+
+def test_old_representative_photo_uses_encyclopedia_image_route(client, large_dir):
+    owner = make_user("sub-a", "나야")
+    other = make_user("sub-b", "남이")
+    image_id = photo(owner, 1, db.now() - 3601)
+    data = store_large(large_dir, image_id)
+    listing = client.get(URL, headers=bearer(owner))
+    assert listing.status_code == 200
+    thumbnail_id = listing.json()[0]["thumbnailImageId"]
+    assert thumbnail_id == image_id
+
+    public = client.get(f"/api/v1/image/content/{thumbnail_id}")
+    assert (public.status_code, public.json()) == (404, {"code": 8})
+
+    url = large_url(thumbnail_id)
+    response = client.get(url, headers=bearer(owner))
+    assert (response.status_code, response.content) == (200, data)
+    assert response.headers["content-type"] == "image/jpeg"
+    response = client.get(url, headers=bearer(other))
+    assert (response.status_code, response.json()) == (404, {"code": 8})
+    response = client.get(url)
+    assert (response.status_code, response.json()) == (401, {"code": 17})
 
 
 def test_returns_my_large_image_as_jpeg(client, large_dir):

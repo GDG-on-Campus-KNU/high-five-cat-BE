@@ -15,8 +15,6 @@ URL = "/api/v1/image/list"
 @pytest.fixture(autouse=True)
 def database(tmp_path):
     assert db.db_init(tmp_path / "test.sqlite3")
-    with db._session() as session, session.begin():
-        session.add(db.Cat(cat_id=1, cat_name="치즈", species="고양이"))
 
 
 @pytest.fixture

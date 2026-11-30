@@ -16,6 +16,7 @@ from sqlalchemy import (
     func,
     select,
 )
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
@@ -110,7 +111,16 @@ def db_init(db_path: Path = DB_PATH) -> bool:
         with engine.connect() as connection:
             connection.exec_driver_sql("PRAGMA journal_mode = WAL")
 
-        Base.metadata.create_all(engine)
+        with engine.begin() as connection:
+            Base.metadata.create_all(connection)
+            seed_cats = insert(Cat).on_conflict_do_nothing(index_elements=[Cat.cat_id])
+            connection.execute(
+                seed_cats,
+                [
+                    {"cat_id": cat_id, "cat_name": f"고양이{cat_id}", "species": "고양이"}
+                    for cat_id in range(1, 6)
+                ],
+            )
 
     except (OSError, SQLAlchemyError):
         logger.exception("Failed to initialize database")

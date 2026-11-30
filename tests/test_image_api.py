@@ -15,7 +15,7 @@ from src.api import image as image_api
 from src.config import StatusCode
 from src.modules import auth, db, image, recognition
 
-ANIMAL_IDS = frozenset({7, 8, 9})
+ANIMAL_IDS = frozenset({1, 2, 3, 4, 5})
 MIN_PROBABILITY = 0.8
 
 
@@ -25,6 +25,7 @@ def configured_apps(tmp_path, monkeypatch):
     db_init = db.db_init
     monkeypatch.setattr(db, "db_init", lambda: db_init(database_path))
     monkeypatch.setattr(image, "IMAGE_DIR", tmp_path / "512")
+    monkeypatch.setattr(image, "LARGE_IMAGE_DIR", tmp_path / "1024")
     monkeypatch.setattr(auth, "AUTH_SECRET", "test-auth-secret-" + "x" * 32)
     monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", "test-client")
     monkeypatch.setattr(recognition, "AI_BASE_URL", "http://127.0.0.1:8001")
@@ -73,7 +74,7 @@ def store_photo(user_id, uploaded_at, filename):
         user_id=user_id,
         location_id=1,
         file_name=filename,
-        cat_id=7,
+        cat_id=1,
         ai_score=0.9,
         uploaded_at=uploaded_at,
     )
@@ -195,11 +196,11 @@ def test_upload_cleans_up_the_file_when_saving_metadata_fails(client, headers, m
 @pytest.mark.parametrize(
     ("upstream_status", "animal_id", "probability", "expected_status"),
     [
-        (200, 7, 0.79, 422),
+        (200, 1, 0.79, 422),
         (200, None, None, 422),
         (200, None, 0.95, 502),
         (200, 99, 0.95, 502),
-        (200, 7, "0.95", 502),
+        (200, 1, "0.95", 502),
         (503, None, None, 502),
     ],
 )

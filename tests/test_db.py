@@ -2,24 +2,16 @@ import sqlite3
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from src.config import StatusCode
 from src.modules import db
-
-
-REGISTERED_CATS = {1: "치즈", 2: "콩이", 3: "나비"}
 
 
 @pytest.fixture(autouse=True)
 def database(tmp_path):
     path = tmp_path / "test.sqlite3"
     assert db.db_init(path)
-    with db._session() as session, session.begin():
-        session.add_all(
-            db.Cat(cat_id=cat_id, cat_name=name, species="고양이")
-            for cat_id, name in REGISTERED_CATS.items()
-        )
     return path
 
 
@@ -59,6 +51,19 @@ def test_tables_are_strict_and_foreign_keys_on(database):
 
     with db._session() as session:
         assert session.connection().exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
+
+
+def test_init_seeds_five_cats_and_preserves_existing_names(database):
+    stmt = select(db.Cat.cat_id, db.Cat.cat_name, db.Cat.species).order_by(db.Cat.cat_id)
+    expected = [(cat_id, f"고양이{cat_id}", "고양이") for cat_id in range(1, 6)]
+    with db._session() as session, session.begin():
+        assert session.execute(stmt).all() == expected
+        session.get(db.Cat, 1).cat_name = "치즈"
+
+    assert db.db_init(database)
+    expected[0] = (1, "치즈", "고양이")
+    with db._session() as session:
+        assert session.execute(stmt).all() == expected
 
 
 # ── 사용자 ─────────────────────────────────────────────
@@ -136,7 +141,7 @@ def test_many_images_point_to_one_cat():
         cat = session.get(db.Cat, 2)
         cat_ids = {session.get(db.Image, image.id).cat_id for image in images}
 
-    assert (cat.cat_name, cat.species) == ("콩이", "고양이")
+    assert (cat.cat_name, cat.species) == ("고양이2", "고양이")
     assert cat_ids == {2}
 
 
