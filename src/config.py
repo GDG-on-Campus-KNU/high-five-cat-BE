@@ -1,4 +1,5 @@
 from enum import IntEnum
+from math import isfinite
 from os import environ
 from pathlib import Path
 
@@ -11,6 +12,7 @@ IMAGE_SIZE = 512
 # The encyclopedia's large copy of each upload: LARGE_IMAGE_DIR/<same file name as in IMAGE_DIR>.
 LARGE_IMAGE_DIR = Path(environ.get("CAT_LARGE_IMAGE_DIR", PROJECT_DIR / "1024"))
 LARGE_IMAGE_SIZE = 1024
+RECENT_IMAGE_WINDOW_SECONDS = 60 * 60
 # Uploads whose client-reported GPS error radius (meters) exceeds this are rejected.
 GPS_ACCURACY_THRESHOLD = 10.0
 GOOGLE_CLIENT_ID = environ.get("GOOGLE_CLIENT_ID", "")
@@ -18,6 +20,23 @@ ALLOWED_EMAIL_DOMAIN = "knu.ac.kr"
 AUTH_SECRET = environ.get("CAT_AUTH_SECRET", "")
 ACCESS_TOKEN_TTL = 60 * 60 * 24 * 7  
 SIGNUP_TOKEN_TTL = 60 * 10  
+
+UINT32_MAX = 2 ** 32 - 1
+AI_IDENTIFY_PATH = "/api/v1/identify"
+AI_BASE_URL = environ.get("AI_BASE_URL", "").rstrip("/")
+AI_SERVICE_TOKEN = environ.get("AI_SERVICE_TOKEN", "")
+AI_TIMEOUT_SECONDS = float(environ.get("AI_TIMEOUT_SECONDS", "20"))
+AI_MIN_PROBABILITY = float(environ.get("AI_MIN_PROBABILITY", "0.8"))
+AI_ANIMAL_IDS = frozenset(
+    int(value) for value in environ.get("AI_ANIMAL_IDS", "").split(",") if value.strip()
+)
+
+if not isfinite(AI_TIMEOUT_SECONDS) or AI_TIMEOUT_SECONDS <= 0:
+    raise ValueError("AI_TIMEOUT_SECONDS must be finite and positive")
+if not 0 <= AI_MIN_PROBABILITY <= 1:
+    raise ValueError("AI_MIN_PROBABILITY must be between 0 and 1")
+if any(not 0 <= animal_id <= UINT32_MAX for animal_id in AI_ANIMAL_IDS):
+    raise ValueError("AI_ANIMAL_IDS must contain unsigned 32-bit integers")
 
 
 class StatusCode(IntEnum):

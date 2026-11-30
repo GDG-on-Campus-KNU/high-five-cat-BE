@@ -122,21 +122,15 @@ def image_unlink(path: Path) -> bool:
     return True
 
 
-def image_content(image_id: int) -> bytes | StatusCode:
-    try:
-        row = db.db_get_image(image_id)
-
-    except OverflowError:
+def image_content(image_id: int, *, since: int) -> bytes | StatusCode:
+    relative_path = db.db_get_image_path(image_id, since=since)
+    if relative_path is None:
         return StatusCode.IMAGE_NOT_FOUND
 
-    except SQLAlchemyError:
-        logger.exception("Failed to read image metadata")
-        return StatusCode.DATABASE_READ_FAILED
+    if isinstance(relative_path, StatusCode):
+        return relative_path
 
-    if row is None:
-        return StatusCode.IMAGE_NOT_FOUND
-
-    return image_read(IMAGE_DIR, row.file_name)
+    return image_read(IMAGE_DIR, relative_path)
 
 
 def image_read(directory: Path, file_name: str) -> bytes | StatusCode:
