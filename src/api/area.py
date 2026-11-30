@@ -1,8 +1,5 @@
-from fastapi import APIRouter
-from fastapi.concurrency import run_in_threadpool
+from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
-
-from ..modules import area
 
 router = APIRouter(prefix="/area")
 
@@ -12,5 +9,5 @@ class GeoJSONResponse(JSONResponse):
 
 
 @router.get("/list", response_class=GeoJSONResponse)
-async def area_list():
-    return await run_in_threadpool(GeoJSONResponse, area.area_list())
+async def area_list(request: Request) -> Response:
+    return Response(request.app.state.area_geojson, media_type=GeoJSONResponse.media_type)

@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from httpx2 import AsyncClient
 from starlette.exceptions import HTTPException
 from starlette.middleware.cors import CORSMiddleware
@@ -26,11 +27,11 @@ async def main_lifespan(app: FastAPI):
     if not db.db_init():
         raise RuntimeError("Failed to initialize database")
 
-    location_ids = {
-        feature["properties"]["locationId"] for feature in area.area_list()["features"]
-    }
+    campus = area.area_list()
+    location_ids = {feature["properties"]["locationId"] for feature in campus["features"]}
     db.db_verify_reference_ids(location_ids)
 
+    app.state.area_geojson = JSONResponse(campus).body
     app.state.image_list_slots = Semaphore(1)
     app.state.encyclopedia_list_slots = Semaphore(1)
     app.state.image_normalization_slots = Semaphore(2)
