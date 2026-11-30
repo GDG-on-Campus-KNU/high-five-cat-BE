@@ -246,6 +246,21 @@ def db_list_cat_images(user_id: int, cat_id: int) -> list[Image]:
         return list(session.scalars(stmt))
 
 
+def db_list_encyclopedia(user_id: int) -> list[tuple[Cat, Image]]:
+    """내 도감 목록: 내가 찍은 사진과 그 사진의 정식 등록 고양이.
+
+    고양이 ID 오름차순, 같은 고양이 안에서는 최신 사진부터 (시각이 같으면 사진 ID가 큰 것부터).
+    """
+    stmt = (
+        select(Cat, Image)
+        .join(Image, Image.cat_id == Cat.cat_id)
+        .where(Image.user_id == user_id)
+        .order_by(Cat.cat_id, Image.uploaded_at.desc(), Image.id.desc())
+    )
+    with _session() as session:
+        return [(cat, image) for cat, image in session.execute(stmt)]
+
+
 def db_list_recent_images(since: int) -> list[tuple[Image, str]]:
     stmt = (
         select(Image, User.nickname)

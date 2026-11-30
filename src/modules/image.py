@@ -1,6 +1,6 @@
 import logging
 from io import BytesIO
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from typing import BinaryIO
 from uuid import uuid4
 
@@ -105,9 +105,14 @@ def image_content(image_id: int) -> bytes | StatusCode:
     if isinstance(relative_path, StatusCode):
         return relative_path
 
+    return image_read(IMAGE_DIR, relative_path)
+
+
+def image_read(directory: Path, file_name: str) -> bytes | StatusCode:
+    """directory 안의 file_name을 읽는다. directory 밖을 가리키는 이름은 없는 파일로 취급한다."""
     try:
-        path = (IMAGE_DIR / relative_path).resolve()
-        if not path.is_relative_to(IMAGE_DIR.resolve()):
+        path = (directory / file_name).resolve()
+        if not path.is_relative_to(directory.resolve()):
             return StatusCode.IMAGE_NOT_FOUND
 
         return path.read_bytes()

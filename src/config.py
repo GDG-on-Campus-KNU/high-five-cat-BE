@@ -8,6 +8,8 @@ DB_PATH = DATA_DIR / "cat.sqlite3"
 # Normalized uploads live at IMAGE_DIR/<uuid>.jpg; the db stores the path relative to IMAGE_DIR.
 IMAGE_DIR = Path(environ.get("CAT_IMAGE_DIR", PROJECT_DIR / "512"))
 IMAGE_SIZE = 512
+# The encyclopedia's large copy of each upload: LARGE_IMAGE_DIR/<same file name as in IMAGE_DIR>.
+LARGE_IMAGE_DIR = Path(environ.get("CAT_LARGE_IMAGE_DIR", PROJECT_DIR / "1024"))
 # Uploads whose client-reported GPS error radius (meters) exceeds this are rejected.
 GPS_ACCURACY_THRESHOLD = 10.0
 GOOGLE_CLIENT_ID = environ.get("GOOGLE_CLIENT_ID", "")
