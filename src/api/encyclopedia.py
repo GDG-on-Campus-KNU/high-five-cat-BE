@@ -27,14 +27,12 @@ def encyclopedia_list(user: CurrentUser):
 
     entries: dict[int, dict] = {}
     for cat, photo in rows:
-        # 고양이별 첫 행이 가장 최신 사진이므로 대표 사진이 된다.
         entry = entries.setdefault(
             cat.cat_id,
             {
                 "animalId": cat.cat_id,
                 "name": cat.cat_name,
                 "species": cat.species,
-                "thumbnailImageId": photo.id,
                 "photos": [],
             },
         )

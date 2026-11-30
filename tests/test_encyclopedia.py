@@ -78,7 +78,6 @@ def test_lists_my_discovered_cats_with_my_photos_newest_first(client):
             "animalId": 1,
             "name": "치즈",
             "species": "고양이",
-            "thumbnailImageId": cheese_new,
             "photos": [
                 {"imageId": cheese_new, "uploadedAt": 2000, "locationId": 2},
                 {"imageId": cheese_old, "uploadedAt": 1000, "locationId": 1},
@@ -88,7 +87,6 @@ def test_lists_my_discovered_cats_with_my_photos_newest_first(client):
             "animalId": 2,
             "name": "콩이",
             "species": "고양이",
-            "thumbnailImageId": kong,
             "photos": [{"imageId": kong, "uploadedAt": 1500, "locationId": 3}],
         },
     ]
@@ -101,8 +99,8 @@ def test_same_upload_time_puts_larger_image_id_first(client):
 
     [entry] = client.get(URL, headers=bearer(me)).json()
 
+    assert "thumbnailImageId" not in entry
     assert [p["imageId"] for p in entry["photos"]] == [second, first]
-    assert entry["thumbnailImageId"] == second
 
 
 def test_nothing_discovered_is_empty_list(client):
@@ -163,13 +161,13 @@ def test_old_representative_photo_uses_encyclopedia_image_route(client, large_di
     data = store_large(large_dir, image_id)
     listing = client.get(URL, headers=bearer(owner))
     assert listing.status_code == 200
-    thumbnail_id = listing.json()[0]["thumbnailImageId"]
-    assert thumbnail_id == image_id
+    representative_id = listing.json()[0]["photos"][0]["imageId"]
+    assert representative_id == image_id
 
-    public = client.get(f"/api/v1/image/content/{thumbnail_id}")
+    public = client.get(f"/api/v1/image/content/{representative_id}")
     assert (public.status_code, public.json()) == (404, {"code": 8})
 
-    url = large_url(thumbnail_id)
+    url = large_url(representative_id)
     response = client.get(url, headers=bearer(owner))
     assert (response.status_code, response.content) == (200, data)
     assert response.headers["content-type"] == "image/jpeg"
