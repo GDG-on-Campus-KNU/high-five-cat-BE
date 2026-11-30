@@ -60,10 +60,10 @@ class Image(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id")) #로그인한 유저만 업로드 가능 -> users.id 항상존재
-    cat_id: Mapped[int | None]  # None이면 AI가 모르는 고양이로 판별
-    # 모르는 고양이 기준값을 정할 근거로 사용
-    # 맞힌 사진의 점수 분포도 봐야 하므로 모든 사진에 저장
-    ai_score: Mapped[float | None]
+    # 업로드 API는 AI가 고양이를 판별하고 점수가 AI_MIN_PROBABILITY 이상인 사진만 저장한다.
+    # 모르는 고양이 사진은 저장하지 않으므로 cat_id와 ai_score는 항상 값이 있다.
+    cat_id: Mapped[int]
+    ai_score: Mapped[float]
 
     location_id: Mapped[int]
     file_name: Mapped[str] = mapped_column(unique=True)
@@ -130,11 +130,7 @@ def db_verify_reference_ids(
         missing_cats: set[int] = set()
         # cat_ids가 None이면 고양이 검사는 건너뛴다 (cats.json이 생기기 전)
         if cat_ids is not None:
-            used_cats = set(
-                session.scalars(
-                    select(Image.cat_id).where(Image.cat_id.is_not(None)).distinct()
-                )
-            )
+            used_cats = set(session.scalars(select(Image.cat_id).distinct()))
             missing_cats = used_cats - set(cat_ids)
 
     if missing_locations or missing_cats:
@@ -183,8 +179,8 @@ def db_save_image(
     user_id: int,
     location_id: int,
     file_name: str,
-    cat_id: int | None,
-    ai_score: float | None,
+    cat_id: int,
+    ai_score: float,
     uploaded_at: int | None = None,
 ) -> Image | None:
     image = Image(
@@ -248,7 +244,7 @@ def db_list_dex(user_id: int) -> dict[int, tuple[int, int]]:
     """
     stmt = (
         select(Image.cat_id, func.min(Image.uploaded_at), func.count())
-        .where(Image.user_id == user_id, Image.cat_id.is_not(None))
+        .where(Image.user_id == user_id)
         .group_by(Image.cat_id)
     )
     with _session() as session:
@@ -264,15 +260,3 @@ def db_list_cat_images(user_id: int, cat_id: int) -> list[Image]:
     )
     with _session() as session:
         return list(session.scalars(stmt))
-
-
-def db_list_recent_images(since: int) -> list[tuple[Image, str]]:
-    stmt = (
-        select(Image, User.nickname)
-        .join(User, Image.user_id == User.id)
-        # cat_id가 None인 사진(모르는 고양이)도 "미확인 고양이"로 보여준다.
-        .where(Image.uploaded_at >= since)
-        .order_by(Image.uploaded_at.desc(), Image.id.desc())
-    )
-    with _session() as session:
-        return [(image, nickname) for image, nickname in session.execute(stmt)]

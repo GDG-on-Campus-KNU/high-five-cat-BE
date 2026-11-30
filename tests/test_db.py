@@ -21,7 +21,7 @@ def make_user(sub: str = "sub-a", nickname: str = "냥집사") -> db.User:
     return user
 
 
-def make_image(user: db.User, cat_id: int | None = 1, location_id: int = 1, **kwargs) -> db.Image:
+def make_image(user: db.User, cat_id: int = 1, location_id: int = 1, **kwargs) -> db.Image:
     image = db.db_save_image(
         user_id=user.id,
         location_id=location_id,
@@ -93,20 +93,27 @@ def test_double_signup_returns_existing_user():
 # ── 사진 ───────────────────────────────────────────────
 
 
-def test_save_image_known_and_unknown_cat():
+def test_save_image():
     user = make_user()
-    known = make_image(user, cat_id=3, ai_score=0.92)
-    unknown = make_image(user, cat_id=None, ai_score=0.31)
+    image = make_image(user, cat_id=3, ai_score=0.92)
 
-    assert known.cat_id == 3
-    assert unknown.cat_id is None
-    assert unknown.ai_score == pytest.approx(0.31)
-    assert known.uploaded_at > 0
+    assert image.cat_id == 3
+    assert image.ai_score == pytest.approx(0.92)
+    assert image.uploaded_at > 0
+
+
+@pytest.mark.parametrize("missing", ["cat_id", "ai_score"])
+def test_save_image_requires_cat_and_score(missing):
+    user = make_user()
+    values = {"cat_id": 1, "ai_score": 0.9, missing: None}
+    assert (
+        db.db_save_image(user_id=user.id, location_id=1, file_name="x.jpg", **values) is None
+    )
 
 
 def test_save_image_requires_existing_user():
     assert (
-        db.db_save_image(user_id=999, location_id=1, file_name="x.jpg", cat_id=1, ai_score=None)
+        db.db_save_image(user_id=999, location_id=1, file_name="x.jpg", cat_id=1, ai_score=0.9)
         is None
     )
 
@@ -116,7 +123,7 @@ def test_save_image_rejects_duplicate_file_name():
     make_image(user, file_name="same.jpg")
     assert (
         db.db_save_image(
-            user_id=user.id, location_id=1, file_name="same.jpg", cat_id=1, ai_score=None
+            user_id=user.id, location_id=1, file_name="same.jpg", cat_id=1, ai_score=0.9
         )
         is None
     )
@@ -129,7 +136,6 @@ def test_dex_groups_my_matched_images_by_cat():
     first = make_image(me, cat_id=1)
     second = make_image(me, cat_id=1)
     make_image(me, cat_id=2)
-    make_image(me, cat_id=None)  # 모르는 고양이는 도감에 안 들어간다
     make_image(other, cat_id=3)  # 남의 사진도 안 들어간다
     set_uploaded_at(first.id, 1000)
     set_uploaded_at(second.id, 2000)
@@ -152,38 +158,19 @@ def test_cat_images_are_mine_and_newest_first():
     assert [image.id for image in db.db_list_cat_images(me.id, 1)] == [new.id, old.id]
 
 
-def test_recent_images_for_map():
-    me = make_user("sub-a", "나야")
-    other = make_user("sub-b", "남이")
-
-    stale = make_image(me, cat_id=1)
-    fresh = make_image(other, cat_id=2)
-    unknown = make_image(me, cat_id=None)
-
-    set_uploaded_at(stale.id, 1000)
-    set_uploaded_at(fresh.id, 5000)
-    set_uploaded_at(unknown.id, 4000)
-
-    recent = db.db_list_recent_images(since=2000)
-    assert [(image.id, nickname) for image, nickname in recent] == [
-        (fresh.id, "남이"),
-        (unknown.id, "나야"),
-    ]
-
-
 # ── 정합성 검사 ────────────────────────────────────────
 
 
 def test_verify_reference_ids():
     user = make_user()
     make_image(user, cat_id=1, location_id=10)
-    make_image(user, cat_id=None, location_id=20)
+    make_image(user, cat_id=2, location_id=20)
 
-    db.db_verify_reference_ids({10, 20}, {1})
+    db.db_verify_reference_ids({10, 20}, {1, 2})
     db.db_verify_reference_ids({10, 20})  # cats.json이 없으면 고양이 검사는 건너뛴다
 
     with pytest.raises(RuntimeError, match="locations=\\{20\\}"):
         db.db_verify_reference_ids({10}, {1})
 
-    with pytest.raises(RuntimeError, match="cats=\\{1\\}"):
-        db.db_verify_reference_ids({10, 20}, set())
+    with pytest.raises(RuntimeError, match="cats=\\{2\\}"):
+        db.db_verify_reference_ids({10, 20}, {1})
