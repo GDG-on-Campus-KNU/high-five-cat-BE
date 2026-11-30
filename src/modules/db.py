@@ -73,7 +73,8 @@ class Image(Base):
     __tablename__ = "images"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id")) #로그인한 유저만 업로드 가능 -> users.id 항상존재
+    # 로그인 없이 업로드한 사진은 user_id가 None이며, 공개 목록(image/list)에만 노출되고 개인 도감에는 포함되지 않는다.
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     # 업로드 API는 AI가 고양이를 판별하고 점수가 AI_MIN_PROBABILITY 이상인 사진만 저장한다.
     # 모르는 고양이 사진은 저장하지 않으므로 cat_id와 ai_score는 항상 값이 있다.
     cat_id: Mapped[int] = mapped_column(ForeignKey("cats.cat_id"))
@@ -101,6 +102,37 @@ def _set_pragmas(dbapi_connection, _connection_record) -> None:
     cursor.close()
 
 
+def _migrate_nullable_image_user_id(connection) -> None:
+    """기존 DB의 images.user_id가 NOT NULL인 경우 NULL 허용으로 마이그레이션한다."""
+    columns = {row[1]: row for row in connection.exec_driver_sql("PRAGMA table_info(images)")}
+    if "user_id" not in columns or columns["user_id"][3] == 0:
+        return
+
+    connection.exec_driver_sql(
+        """
+        CREATE TABLE images_new (
+            id INTEGER NOT NULL PRIMARY KEY,
+            user_id INTEGER REFERENCES users (id),
+            cat_id INTEGER NOT NULL REFERENCES cats (cat_id),
+            ai_score REAL NOT NULL,
+            location_id INTEGER NOT NULL,
+            file_name TEXT NOT NULL UNIQUE,
+            uploaded_at INTEGER NOT NULL
+        ) STRICT
+        """
+    )
+    connection.exec_driver_sql(
+        """
+        INSERT INTO images_new (id, user_id, cat_id, ai_score, location_id, file_name, uploaded_at)
+        SELECT id, user_id, cat_id, ai_score, location_id, file_name, uploaded_at FROM images
+        """
+    )
+    connection.exec_driver_sql("DROP TABLE images")
+    connection.exec_driver_sql("ALTER TABLE images_new RENAME TO images")
+    connection.exec_driver_sql("CREATE INDEX idx_images_uploaded_at ON images (uploaded_at)")
+    connection.exec_driver_sql("CREATE INDEX idx_images_user_cat ON images (user_id, cat_id)")
+
+
 def db_init(db_path: Path = DB_PATH) -> bool:
     global _engine, _session_factory
 
@@ -114,6 +146,7 @@ def db_init(db_path: Path = DB_PATH) -> bool:
 
         with engine.begin() as connection:
             Base.metadata.create_all(connection)
+            _migrate_nullable_image_user_id(connection)
             seed_cats = insert(Cat)
             connection.execute(
                 seed_cats.on_conflict_do_update(
@@ -215,7 +248,7 @@ def db_cat_exists(cat_id: int) -> bool | None:
 # Image 
 def db_save_image(
     *,
-    user_id: int,
+    user_id: int | None,
     location_id: int,
     file_name: str,
     cat_id: int,

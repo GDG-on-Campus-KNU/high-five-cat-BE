@@ -1,6 +1,6 @@
 # 만나냥
 
-**만나냥**은 경북대학교 캠퍼스에서 마주친 고양이를 사진으로 기록하고 모아보는 서비스입니다. 이 저장소는 서비스의 백엔드 서버로, 사용자가 업로드한 사진 속 고양이를 AI로 판별해 개인 도감에 등록합니다. 캠퍼스 구역 정보와 최근 1시간 동안 올라온 공개 사진은 로그인 없이 누구나 볼 수 있으며, 사진 업로드와 내 도감 조회에는 경북대학교 Google 계정이 필요합니다.
+**만나냥**은 경북대학교 캠퍼스에서 마주친 고양이를 사진으로 기록하고 모아보는 서비스입니다. 이 저장소는 서비스의 백엔드 서버로, 사용자가 업로드한 사진 속 고양이를 AI로 판별해 공개 피드와 개인 도감에 등록합니다. 캠퍼스 구역 정보, 최근 1시간 동안 올라온 공개 사진 조회, 그리고 사진 업로드는 로그인 없이도 가능하며, 업로드한 사진을 개인 도감에 기록하고 조회하려면 경북대학교 Google 계정이 필요합니다.
 
 ## 아키텍처
 
@@ -83,7 +83,7 @@ uv run --env-file .env uvicorn mocks.ai_server:app --host 127.0.0.1 --port 8001
 | --- | --- | --- |
 | `POST /api/v1/auth/google`, `POST /api/v1/auth/signup` | Google 로그인 및 신규 회원 닉네임 등록 | Google ID 토큰 / 가입 토큰 |
 | `GET /api/v1/auth/me` | 현재 로그인한 사용자 정보 조회 | Bearer 액세스 토큰 |
-| `POST /api/v1/image/upload` | 위치 정보·사진 업로드 및 AI 판별 후 저장 | Bearer 액세스 토큰 |
+| `POST /api/v1/image/upload` | 위치 정보·사진 업로드 및 AI 판별 후 저장 | 선택 (Bearer 액세스 토큰) |
 | `GET /api/v1/image/list`, `GET /api/v1/image/content/{imageId}` | 최근 1시간 동안 올라온 공개 사진 목록 및 썸네일 조회 | 불필요 (공개) |
 | `GET /api/v1/encyclopedia/list`, `GET /api/v1/encyclopedia/{imageId}` | 내가 발견한 고양이 목록 및 도감용 고해상도 사진 조회 | Bearer 액세스 토큰 |
 | `GET /api/v1/area/list` | 캠퍼스 구역 경계 GeoJSON 조회 | 불필요 (공개) |

@@ -73,7 +73,12 @@ HTTP `200`과 함께 현재 로그인한 사용자의 ID와 닉네임을 반환�
 
 #### 요청
 
-`Authorization: Bearer <accessToken>` 헤더와 함께 `multipart/form-data` 본문으로 `metadata` JSON 파트와 `image` 파일 파트를 전송합니다. 위도·경도와 오차 거리는 유한한(finite) JSON 숫자여야 하며, 이미지 형식은 JPEG(`.jpg`, `.jpeg`)와 HEIC(`.heic`)를 지원합니다.
+`multipart/form-data` 본문으로 `metadata` JSON 파트와 `image` 파일 파트를 전송합니다. `Authorization: Bearer <accessToken>` 헤더는 선택 사항입니다.
+
+- **로그인 상태**(`Authorization` 헤더 포함): 사진이 공개 목록(`/api/v1/image/list`)과 본인 개인 도감(`/api/v1/encyclopedia/list`)에 모두 반영됩니다. 단, 헤더를 보냈으나 토큰이 유효하지 않거나 만료된 경우 HTTP `401`(`{"code": 17}`)을 반환합니다.
+- **비로그인 상태**(`Authorization` 헤더 미포함): 사진이 최근 1시간 공개 목록(`/api/v1/image/list`)에만 노출되며 개인 도감에는 등록되지 않습니다.
+
+위도·경도와 오차 거리는 유한한(finite) JSON 숫자여야 하며, 이미지 형식은 JPEG(`.jpg`, `.jpeg`)와 HEIC(`.heic`)를 지원합니다.
 
 | `metadata` 필드 | 타입 | 설명 |
 | --- | --- | --- |
@@ -315,4 +320,4 @@ HTTP `200`과 함께 각 구역의 `locationId`, `name`, 다각형 경계 좌표
 | `14` | `GOOGLE_AUTH_FAILED` | `502` | `POST /api/v1/auth/google` | Google 공개 인증서를 가져오지 못함 |
 | `15` | `EMAIL_NOT_ALLOWED` | `403` | `POST /api/v1/auth/google` | 허용된 학교 계정(`@knu.ac.kr`, 이메일 인증 완료) 조건을 충족하지 못함 |
 | `16` | `INVALID_SIGNUP_TOKEN` | `401` | `POST /api/v1/auth/signup` | 가입 토큰이 유효하지 않거나 만료됨 |
-| `17` | `UNAUTHORIZED` | `401` | `POST /api/v1/image/upload`, `GET /api/v1/auth/me`, `GET /api/v1/encyclopedia/list`, `GET /api/v1/encyclopedia/{imageId}` | 액세스 토큰이 없거나 유효하지 않음, 만료됨, 또는 해당 사용자를 찾을 수 없음 |
+| `17` | `UNAUTHORIZED` | `401` | `POST /api/v1/image/upload` (`Authorization` 헤더 포함 시), `GET /api/v1/auth/me`, `GET /api/v1/encyclopedia/list`, `GET /api/v1/encyclopedia/{imageId}` | 액세스 토큰이 없거나 유효하지 않음, 만료됨, 또는 해당 사용자를 찾을 수 없음 |

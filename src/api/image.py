@@ -10,7 +10,7 @@ from starlette.exceptions import HTTPException
 
 from ..config import AI_MIN_PROBABILITY, GPS_ACCURACY_THRESHOLD, RECENT_IMAGE_WINDOW_SECONDS, StatusCode
 from ..modules import area, db, image, recognition
-from .auth import CurrentUser
+from .auth import OptionalCurrentUser
 
 router = APIRouter(prefix="/image")
 
@@ -75,7 +75,7 @@ def _image_list_response() -> JSONResponse:
 @router.post("/upload")
 async def image_upload(
     request: Request,
-    user: CurrentUser,
+    user: OptionalCurrentUser,
     metadata: Annotated[str, Form()] = "",
     upload: Annotated[UploadFile | None, File(alias="image")] = None,
 ):
@@ -134,7 +134,7 @@ async def image_upload(
         saved = await run_in_threadpool(
             _image_save_upload,
             normalized,
-            user_id=user.id,
+            user_id=user.id if user is not None else None,
             location_id=location_id,
             cat_id=result.animal_id,
             ai_score=result.probability,
@@ -151,7 +151,7 @@ async def image_upload(
 def _image_save_upload(
     normalized: image.NormalizedImage,
     *,
-    user_id: int,
+    user_id: int | None,
     location_id: int,
     cat_id: int,
     ai_score: float,

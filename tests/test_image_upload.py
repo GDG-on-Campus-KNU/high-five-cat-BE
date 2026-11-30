@@ -68,8 +68,35 @@ def test_upload_saves_both_image_versions_with_metadata(client, image_dirs, me, 
     assert files_in(thumbnail_dir) == files_in(large_dir) == [row.file_name]
 
 
-def test_upload_requires_login(client, image_dirs, campus):
+def test_upload_without_login_appears_in_public_list_only(client, image_dirs, me, campus):
     response = post(client, None, meta(campus))
+
+    assert response.status_code == 200
+    [(image_id, uploaded_at, location_id)] = db.db_list_images(since=0)
+    assert response.json() == {"code": 0, "imageId": image_id, "animalId": 1}
+    row = db.db_get_image(image_id)
+    assert (row.user_id, row.location_id, row.cat_id) == (None, campus["locationId"], 1)
+
+    public_list = client.get("/api/v1/image/list")
+    assert public_list.status_code == 200
+    assert public_list.json() == [
+        {"imageId": image_id, "uploadedAt": uploaded_at, "locationId": location_id}
+    ]
+    assert client.get(f"/api/v1/image/content/{image_id}").status_code == 200
+
+    me_headers = {"Authorization": f"Bearer {auth.auth_create_access_token(me.id)}"}
+    assert client.get("/api/v1/encyclopedia/list", headers=me_headers).json() == []
+    enc_image = client.get(f"/api/v1/encyclopedia/{image_id}", headers=me_headers)
+    assert (enc_image.status_code, enc_image.json()) == (404, {"code": 8})
+
+
+def test_upload_rejects_invalid_authorization_header(client, image_dirs, campus):
+    response = client.post(
+        URL,
+        headers={"Authorization": "Bearer invalid-token"},
+        data={"metadata": json.dumps(meta(campus))},
+        files={"image": ("cat.jpg", jpeg(), "image/jpeg")},
+    )
 
     assert response.status_code == 401
     assert response.json() == {"code": 17}

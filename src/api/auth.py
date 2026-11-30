@@ -92,6 +92,21 @@ async def auth_current_user(user_id: AccessUserId) -> db.User:
 CurrentUser = Annotated[db.User, Depends(auth_current_user)]
 
 
+async def auth_optional_current_user(
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+) -> db.User | None:
+    if request.headers.get("authorization") is None:
+        return None
+    user_id = auth.auth_verify_access_token(credentials.credentials) if credentials else None
+    if user_id is None:
+        raise UnauthorizedError
+    return await run_in_threadpool(auth_require_user, user_id)
+
+
+OptionalCurrentUser = Annotated[db.User | None, Depends(auth_optional_current_user)]
+
+
 def auth_error(code: StatusCode) -> JSONResponse:
     return JSONResponse(status_code=AUTH_HTTP_STATUS[code], content={"code": code.value})
 
