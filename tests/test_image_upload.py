@@ -58,9 +58,8 @@ def test_upload_saves_both_image_versions_with_metadata(client, image_dirs, me, 
     after = int(time.time())
 
     assert response.status_code == 200
-    assert response.json() == {"code": 0}
-
     [(image_id, _, _)] = db.db_list_images(since=0)
+    assert response.json() == {"code": 0, "imageId": image_id, "animalId": 1}
     row = db.db_get_image(image_id)
     assert (row.user_id, row.location_id, row.cat_id, row.ai_score) == (me.id, campus["locationId"], 1, 0.95)
     assert before <= row.uploaded_at <= after

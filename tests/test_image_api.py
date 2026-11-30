@@ -120,6 +120,7 @@ def test_concurrent_image_lists_wait_before_borrowing_a_thread(backend_app, monk
 
 
 def test_signup_upload_and_read_public_and_personal_photos(client, monkeypatch):
+    monkeypatch.setattr(ai_server, "choice", lambda ids: ids[-1])
     monkeypatch.setattr(ai_server, "uniform", lambda lower, upper: lower)
     monkeypatch.setattr(
         auth.id_token,
@@ -141,16 +142,18 @@ def test_signup_upload_and_read_public_and_personal_photos(client, monkeypatch):
     assert signup.status_code == 200
     owner_headers = {"Authorization": f"Bearer {signup.json()['accessToken']}"}
     response = upload(client, owner_headers, size=(2560, 2160))
-    assert (response.status_code, response.json()) == (200, {"code": StatusCode.SUCCESS})
+    assert response.status_code == 200
+    uploaded = response.json()
 
     listing = client.get("/api/v1/image/list")
     assert listing.status_code == 200
     items = listing.json()
     assert len(items) == 1
-    row = db.db_get_image(items[0]["id"])
+    row = db.db_get_image(uploaded["imageId"])
     assert row is not None
+    assert uploaded == {"code": StatusCode.SUCCESS, "imageId": row.id, "animalId": 5}
     assert row.user_id == signup.json()["user"]["id"]
-    assert row.cat_id == 1
+    assert row.cat_id == uploaded["animalId"]
     assert row.ai_score == 0.8
     assert items == [{"id": row.id, "uploadedAt": row.uploaded_at, "locationId": 1}]
 
@@ -168,7 +171,7 @@ def test_signup_upload_and_read_public_and_personal_photos(client, monkeypatch):
     assert own_list.json() == [
         {
             "animalId": row.cat_id,
-            "name": "고양이1",
+            "name": "고양이5",
             "species": "고양이",
             "photos": [
                 {"imageId": row.id, "uploadedAt": row.uploaded_at, "locationId": row.location_id}
@@ -287,7 +290,8 @@ def test_image_list_can_complete_while_upload_waits_for_ai(backend_app, fake_ai)
                 ai_ready.set()
 
             response = pending_upload.result()
-            assert (response.status_code, response.json()) == (200, {"code": StatusCode.SUCCESS})
-            assert len((await backend.get("/api/v1/image/list")).json()) == 1
+            assert response.status_code == 200
+            [photo] = (await backend.get("/api/v1/image/list")).json()
+            assert response.json() == {"code": StatusCode.SUCCESS, "imageId": photo["id"], "animalId": 1}
 
     asyncio.run(run())

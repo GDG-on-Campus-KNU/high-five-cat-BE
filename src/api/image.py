@@ -120,7 +120,7 @@ async def image_upload(
         )
 
     async with request.app.state.image_save_slots:
-        code = await run_in_threadpool(
+        saved = await run_in_threadpool(
             _image_save_upload,
             normalized,
             user_id=user.id,
@@ -129,12 +129,12 @@ async def image_upload(
             ai_score=result.probability,
             uploaded_at=uploaded_at,
         )
-    if code != StatusCode.SUCCESS:
+    if isinstance(saved, StatusCode):
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            content={"code": code.value},
+            content={"code": saved.value},
         )
-    return {"code": code.value}
+    return {"code": StatusCode.SUCCESS.value, "imageId": saved.id, "animalId": saved.cat_id}
 
 
 def _image_save_upload(
@@ -145,23 +145,24 @@ def _image_save_upload(
     cat_id: int,
     ai_score: float,
     uploaded_at: int,
-) -> StatusCode:
+) -> db.Image | StatusCode:
     image_path = image.image_save(normalized)
     if image_path is None:
         return StatusCode.IMAGE_SAVE_FAILED
 
-    if db.db_save_image(
+    saved = db.db_save_image(
         user_id=user_id,
         location_id=location_id,
         file_name=image_path,
         cat_id=cat_id,
         ai_score=ai_score,
         uploaded_at=uploaded_at,
-    ) is None:
+    )
+    if saved is None:
         image.image_delete(image_path)
         return StatusCode.DATABASE_SAVE_FAILED
 
-    return StatusCode.SUCCESS
+    return saved
 
 
 @router.get("/content/{id}", response_class=Response)
