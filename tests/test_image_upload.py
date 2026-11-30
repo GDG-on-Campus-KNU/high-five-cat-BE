@@ -3,24 +3,16 @@ import time
 from io import BytesIO
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from PIL import Image
 from shapely.geometry import shape
 
-from src.api.auth import UnauthorizedError, auth_unauthorized_handler
-from src.api.router import router
+from src.main import app
 from src.modules import area, auth, db, recognition
 from src.modules import image as image_module
 
 SECRET = "test-secret-" + "x" * 32
 URL = "/api/v1/image/upload"
-
-
-@pytest.fixture(autouse=True)
-def setup(tmp_path, monkeypatch):
-    assert db.db_init(tmp_path / "test.sqlite3")
-    monkeypatch.setattr(auth, "AUTH_SECRET", SECRET)
 
 
 @pytest.fixture
@@ -32,15 +24,22 @@ def dirs(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def client():
-    app = FastAPI()
-    app.add_exception_handler(UnauthorizedError, auth_unauthorized_handler)
-    app.include_router(router)
-    return TestClient(app)
+def client(tmp_path, monkeypatch):
+    db_init = db.db_init
+    monkeypatch.setattr(db, "db_init", lambda: db_init(tmp_path / "test.sqlite3"))
+    monkeypatch.setattr(auth, "AUTH_SECRET", SECRET)
+    monkeypatch.setattr(auth, "GOOGLE_CLIENT_ID", "test-client")
+
+    async def identify(_client, _jpeg):
+        return recognition.RecognitionResult(code=0, animalId=1, probability=0.95)
+
+    monkeypatch.setattr(recognition, "recognition_identify", identify)
+    with TestClient(app) as client:
+        yield client
 
 
 @pytest.fixture
-def me() -> db.User:
+def me(client) -> db.User:
     user = db.db_create_user("sub-a", "a@knu.ac.kr", "나야")
     assert isinstance(user, db.User)
     return user
@@ -75,7 +74,7 @@ def files_in(path) -> list:
 
 
 def assert_nothing_saved(dirs) -> None:
-    assert db.db_list_recent_images(0) == []
+    assert db.db_list_images(since=0) == []
     assert files_in(dirs[0]) == [] and files_in(dirs[1]) == []
 
 
@@ -87,8 +86,9 @@ def test_upload_saves_row_thumbnail_and_large_copy(client, dirs, me, campus):
     assert response.status_code == 200
     assert response.json() == {"code": 0}
 
-    [(row, _nickname)] = db.db_list_recent_images(0)
-    assert (row.user_id, row.location_id, row.cat_id, row.ai_score) == (me.id, campus["locationId"], None, None)
+    [(image_id, _, _)] = db.db_list_images(since=0)
+    row = db.db_get_image(image_id)
+    assert (row.user_id, row.location_id, row.cat_id, row.ai_score) == (me.id, campus["locationId"], 1, 0.95)
     assert before <= row.uploaded_at <= after
 
     thumbnail_dir, large_dir = dirs
@@ -156,7 +156,10 @@ def test_outside_campus_is_403_code_2(client, dirs, me):
 
 
 def test_recognition_failure_is_502_code_3(client, dirs, me, campus, monkeypatch):
-    monkeypatch.setattr(recognition, "recognition_identify", lambda: False)
+    async def identify(_client, _jpeg):
+        return None
+
+    monkeypatch.setattr(recognition, "recognition_identify", identify)
     response = post(client, me, meta(campus))
 
     assert response.status_code == 502
@@ -170,7 +173,7 @@ def test_large_copy_write_failure_removes_thumbnail(client, dirs, me, campus):
 
     assert response.status_code == 500
     assert response.json() == {"code": 4}
-    assert db.db_list_recent_images(0) == []
+    assert db.db_list_images(since=0) == []
     assert files_in(dirs[0]) == []
 
 

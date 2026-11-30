@@ -42,7 +42,7 @@ def make_user(sub: str, nickname: str) -> db.User:
     return user
 
 
-def photo(user: db.User, cat_id: int | None, uploaded_at: int, location_id: int = 1) -> int:
+def photo(user: db.User, cat_id: int, uploaded_at: int, location_id: int = 1) -> int:
     image = db.db_save_image(
         user_id=user.id,
         location_id=location_id,
@@ -66,7 +66,6 @@ def test_lists_my_discovered_cats_with_my_photos_newest_first(client):
     cheese_old = photo(me, 1, 1000, location_id=1)
     cheese_new = photo(me, 1, 2000, location_id=2)
     kong = photo(me, 2, 1500, location_id=3)
-    photo(me, None, 3000)  # 모르는 고양이 사진은 도감에 없다
     photo(other, 1, 4000)  # 남의 치즈 사진은 내 photos에 없다
     photo(other, 3, 4000)  # 남만 찾은 나비는 내 도감에 없다
 
@@ -105,7 +104,6 @@ def test_same_upload_time_puts_larger_image_id_first(client):
 
 def test_nothing_discovered_is_empty_list(client):
     me = make_user("sub-a", "나야")
-    photo(me, None, 1000)
 
     response = client.get(URL, headers=bearer(me))
 
@@ -201,10 +199,13 @@ def test_other_users_photo_is_not_found(client, large_dir):
     assert response.json() == {"code": 8}
 
 
-def test_unknown_cat_photo_is_not_in_my_encyclopedia(client, large_dir):
+def test_legacy_photo_without_cat_is_not_in_my_encyclopedia(client, large_dir, monkeypatch):
     me = make_user("sub-a", "나야")
-    image_id = photo(me, None, 1000)
+    image_id = photo(me, 1, 1000)
     store_large(large_dir, image_id)
+    legacy_photo = db.db_get_image(image_id)
+    legacy_photo.cat_id = None
+    monkeypatch.setattr(db, "db_get_image", lambda _id: legacy_photo)
 
     response = client.get(large_url(image_id), headers=bearer(me))
 

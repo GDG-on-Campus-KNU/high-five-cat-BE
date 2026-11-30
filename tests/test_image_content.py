@@ -36,8 +36,8 @@ def save_image(file_name: str | None = None) -> db.Image:
         user_id=user.id,
         location_id=1,
         file_name=file_name or f"{uuid4()}.jpg",
-        cat_id=None,
-        ai_score=None,
+        cat_id=1,
+        ai_score=0.9,
     )
     assert saved is not None
     return saved
@@ -106,10 +106,10 @@ def test_unreadable_file_is_404_code_10(client, image_dir):
 
 
 def test_database_failure_is_404_code_7(client, image_dir, monkeypatch):
-    def broken(_image_id):
+    def broken():
         raise OperationalError("SELECT", {}, Exception("disk I/O error"))
 
-    monkeypatch.setattr(db, "db_get_image", broken)
+    monkeypatch.setattr(db, "_session", broken)
     response = client.get(url(1))
 
     assert response.status_code == 404
