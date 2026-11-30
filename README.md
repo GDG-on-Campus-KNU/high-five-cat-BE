@@ -86,6 +86,7 @@ uv run --env-file .env uvicorn mocks.ai_server:app --host 127.0.0.1 --port 8001
 | `POST /api/v1/image/upload` | 위치 정보·사진 업로드 및 AI 판별 후 저장 | 선택 (Bearer 액세스 토큰) |
 | `GET /api/v1/image/list`, `GET /api/v1/image/content/{imageId}` | 최근 1시간 동안 올라온 공개 사진 목록 및 썸네일 조회 | 불필요 (공개) |
 | `GET /api/v1/encyclopedia/list`, `GET /api/v1/encyclopedia/{imageId}` | 내가 발견한 고양이 목록 및 도감용 고해상도 사진 조회 | Bearer 액세스 토큰 |
+| `GET /api/v1/ranking/list` | 계정별 도감 달성도 및 누적 업로드 횟수 랭킹 조회 | 불필요 (공개) |
 | `GET /api/v1/area/list` | 캠퍼스 구역 경계 GeoJSON 조회 | 불필요 (공개) |
 
 ## API 벤치마크

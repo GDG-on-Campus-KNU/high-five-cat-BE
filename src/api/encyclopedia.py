@@ -40,11 +40,14 @@ def _encyclopedia_list_response(user_id: int) -> JSONResponse:
                 "animalId": cat_id,
                 "name": name,
                 "species": species,
+                "discovered": False,
                 "photos": [],
             }
-        entries[cat_id]["photos"].append(
-            {"imageId": image_id, "uploadedAt": uploaded_at, "locationId": location_id}
-        )
+        if image_id is not None:
+            entries[cat_id]["discovered"] = True
+            entries[cat_id]["photos"].append(
+                {"imageId": image_id, "uploadedAt": uploaded_at, "locationId": location_id}
+            )
 
     return JSONResponse(list(entries.values()))
 

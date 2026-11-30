@@ -234,16 +234,22 @@ def test_signup_upload_and_read_public_and_personal_photos(client, monkeypatch):
     encyclopedia_url = "/api/v1/encyclopedia"
     own_list = client.get(f"{encyclopedia_url}/list", headers=owner_headers)
     assert own_list.status_code == 200
-    assert own_list.json() == [
+    own_items = own_list.json()
+    assert len(own_items) == len(CAT_CATALOG)
+    assert [item for item in own_items if item["discovered"]] == [
         {
             "animalId": row.cat_id,
             "name": CAT_CATALOG[6],
             "species": "고양이",
+            "discovered": True,
             "photos": [
                 {"imageId": row.id, "uploadedAt": row.uploaded_at, "locationId": row.location_id}
             ],
         }
     ]
+    assert all(
+        item["photos"] == [] for item in own_items if item["animalId"] != row.cat_id
+    )
     photo_url = f"{encyclopedia_url}/{row.id}"
     own_photo = client.get(photo_url, headers=owner_headers)
     assert own_photo.status_code == 200
@@ -255,7 +261,9 @@ def test_signup_upload_and_read_public_and_personal_photos(client, monkeypatch):
     other = db.db_create_user("other-sub", "other@knu.ac.kr", "다른 사용자")
     assert isinstance(other, db.User)
     other_headers = {"Authorization": f"Bearer {auth.auth_create_access_token(other.id)}"}
-    assert client.get(f"{encyclopedia_url}/list", headers=other_headers).json() == []
+    other_items = client.get(f"{encyclopedia_url}/list", headers=other_headers).json()
+    assert len(other_items) == len(CAT_CATALOG)
+    assert all(item["discovered"] is False and item["photos"] == [] for item in other_items)
     forbidden = client.get(photo_url, headers=other_headers)
     assert (forbidden.status_code, forbidden.json()) == (404, {"code": StatusCode.IMAGE_NOT_FOUND})
     anonymous = client.get(photo_url)

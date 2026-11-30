@@ -85,7 +85,8 @@ def test_upload_without_login_appears_in_public_list_only(client, image_dirs, me
     assert client.get(f"/api/v1/image/content/{image_id}").status_code == 200
 
     me_headers = {"Authorization": f"Bearer {auth.auth_create_access_token(me.id)}"}
-    assert client.get("/api/v1/encyclopedia/list", headers=me_headers).json() == []
+    enc_items = client.get("/api/v1/encyclopedia/list", headers=me_headers).json()
+    assert all(item["discovered"] is False and item["photos"] == [] for item in enc_items)
     enc_image = client.get(f"/api/v1/encyclopedia/{image_id}", headers=me_headers)
     assert (enc_image.status_code, enc_image.json()) == (404, {"code": 8})
 

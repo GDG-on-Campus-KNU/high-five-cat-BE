@@ -46,23 +46,25 @@ def bearer(user: db.User) -> dict:
     return {"Authorization": f"Bearer {auth.auth_create_access_token(user.id)}"}
 
 
-def test_lists_my_discovered_cats_with_my_photos_newest_first(client):
+def test_lists_all_cats_with_my_photos_newest_first_and_undiscovered_marked(client):
     me = make_user("sub-a", "나야")
     other = make_user("sub-b", "남이")
     cheese_old = photo(me, 1, 1000, location_id=1)
     cheese_new = photo(me, 1, 2000, location_id=2)
     kong = photo(me, 2, 1500, location_id=3)
     photo(other, 1, 4000)  # 남의 치즈 사진은 내 photos에 없다
-    photo(other, 3, 4000)  # 남만 찾은 나비는 내 도감에 없다
+    photo(other, 3, 4000)  # 남만 찾은 나비는 내 도감에서 미발견 상태다
 
     response = client.get(URL, headers=bearer(me))
 
     assert response.status_code == 200
-    assert response.json() == [
+    items = response.json()
+    assert items[:3] == [
         {
             "animalId": 1,
             "name": "치즈",
             "species": "고양이",
+            "discovered": True,
             "photos": [
                 {"imageId": cheese_new, "uploadedAt": 2000, "locationId": 2},
                 {"imageId": cheese_old, "uploadedAt": 1000, "locationId": 1},
@@ -72,9 +74,18 @@ def test_lists_my_discovered_cats_with_my_photos_newest_first(client):
             "animalId": 2,
             "name": "콩이",
             "species": "고양이",
+            "discovered": True,
             "photos": [{"imageId": kong, "uploadedAt": 1500, "locationId": 3}],
         },
+        {
+            "animalId": 3,
+            "name": "나비",
+            "species": "고양이",
+            "discovered": False,
+            "photos": [],
+        },
     ]
+    assert all(item["discovered"] is False and item["photos"] == [] for item in items[3:])
 
 
 def test_same_upload_time_puts_larger_image_id_first(client):
@@ -82,19 +93,22 @@ def test_same_upload_time_puts_larger_image_id_first(client):
     first = photo(me, 1, 1000)
     second = photo(me, 1, 1000)
 
-    [entry] = client.get(URL, headers=bearer(me)).json()
+    entry = client.get(URL, headers=bearer(me)).json()[0]
 
     assert "thumbnailImageId" not in entry
+    assert entry["discovered"] is True
     assert [p["imageId"] for p in entry["photos"]] == [second, first]
 
 
-def test_nothing_discovered_is_empty_list(client):
+def test_nothing_discovered_lists_all_catalog_cats_as_undiscovered(client):
     me = make_user("sub-a", "나야")
 
     response = client.get(URL, headers=bearer(me))
 
     assert response.status_code == 200
-    assert response.json() == []
+    items = response.json()
+    assert len(items) == 6
+    assert all(item["discovered"] is False and item["photos"] == [] for item in items)
 
 
 @pytest.mark.parametrize("headers", [{}, {"Authorization": "Bearer not-a-token"}])
@@ -202,7 +216,9 @@ def test_legacy_photo_without_registered_cat_is_not_in_my_encyclopedia(client, l
         connection.execute("UPDATE images SET cat_id = 99 WHERE id = ?", (image_id,))
 
     listing = client.get(URL, headers=bearer(me))
-    assert (listing.status_code, listing.json()) == (200, [])
+    assert listing.status_code == 200
+    assert all(item["discovered"] is False and item["photos"] == [] for item in listing.json())
+    assert 99 not in {item["animalId"] for item in listing.json()}
     response = client.get(large_url(image_id), headers=bearer(me))
 
     assert response.status_code == 404

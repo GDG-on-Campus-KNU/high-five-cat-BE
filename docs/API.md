@@ -173,9 +173,9 @@ HTTP `200`과 함께 최대 512×512 크기의 정사각형 JPEG 썸네일 바�
 
 #### 응답
 
-HTTP `200`과 함께 로그인한 사용자가 발견한 정식 등록 개체 목록을 반환합니다. 사용자가 업로드한 사진이 한 장 이상 연결된 개체만 포함되며, 발견한 개체가 없으면 빈 배열(`[]`)을 반환합니다.
+HTTP `200`과 함께 도감에 정식 등록된 **전체 개체 목록**(발견·미발견 포함)을 `animalId` 오름차순으로 반환합니다.
 
-각 항목은 개체 ID(`animalId`), 이름(`name`), 종(`species`), 그리고 사용자가 촬영한 해당 개체의 전체 사진 목록(`photos`)을 담습니다. 각 사진의 `uploadedAt`은 서버가 업로드 요청을 받은 시각(UTC Unix 타임스탬프, 초)이며, `photos` 배열은 `uploadedAt` 최신순(동일 시각일 때는 `imageId` 내림차순)으로 정렬됩니다.
+각 항목은 개체 ID(`animalId`), 이름(`name`), 종(`species`), 로그인한 사용자의 발견 여부(`discovered`), 그리고 사용자가 촬영한 해당 개체의 사진 목록(`photos`)을 담습니다. 아직 발견하지 못한 개체는 `discovered: false`와 빈 `photos` 배열(`[]`)로 반환됩니다. 각 사진의 `uploadedAt`은 서버가 업로드 요청을 받은 시각(UTC Unix 타임스탬프, 초)이며, `photos` 배열은 `uploadedAt` 최신순(동일 시각일 때는 `imageId` 내림차순)으로 정렬됩니다.
 
 도감 카드의 대표 사진으로는 `photos[0].imageId`를 사용하며, 카드 및 타임라인에 표시할 고해상도 이미지는 `GET /api/v1/encyclopedia/{imageId}`로 조회합니다. 고양이 이름은 `resources/cats.json`의 `name` 필드에서 관리하므로, 파일을 수정한 뒤 백엔드를 재시작하면 같은 `animalId`에 연결된 기존 사진에도 새 이름이 반영됩니다.
 
@@ -185,6 +185,7 @@ HTTP `200`과 함께 로그인한 사용자가 발견한 정식 등록 개체 �
     "animalId": 1,
     "name": "정문이",
     "species": "고양이",
+    "discovered": true,
     "photos": [
       {
         "imageId": 42,
@@ -197,13 +198,8 @@ HTTP `200`과 함께 로그인한 사용자가 발견한 정식 등록 개체 �
     "animalId": 2,
     "name": "본관근처냥",
     "species": "고양이",
-    "photos": [
-      {
-        "imageId": 55,
-        "uploadedAt": 1795084300,
-        "locationId": 2
-      }
-    ]
+    "discovered": false,
+    "photos": []
   }
 ]
 ```
@@ -217,6 +213,58 @@ HTTP `200`과 함께 로그인한 사용자가 발견한 정식 등록 개체 �
 #### 응답
 
 HTTP `200`과 함께 최대 2048×2048 크기의 정사각형 JPEG 바이너리를 `Content-Type: image/jpeg`로 반환합니다. 정사각형으로 자른 원본이 기준 크기보다 작으면 원래 크기 그대로 반환합니다. 본인 도감에 등록된 사진만 조회할 수 있으며, 본인 도감에 없는 사진이거나 도감용 이미지 파일이 존재하지 않으면 HTTP `404`와 `{"code": 8}`을 반환합니다.
+
+## 랭킹
+
+### GET `/api/v1/ranking/list`
+
+#### 요청
+
+별도의 파라미터나 인증 헤더 없이 호출합니다.
+
+#### 응답
+
+HTTP `200`과 함께 전체 등록 계정의 랭킹을 **도감 달성도순(`byDiscoveredCats`)**과 **누적 업로드 성공 횟수순(`byUploadCount`)** 두 가지 배열로 반환합니다. 비로그인 업로드는 랭킹 집계에 포함되지 않습니다.
+
+- `byDiscoveredCats`: `discoveredCatCount` 내림차순, 동점 시 `uploadCount` 내림차순, 이어서 `userId` 오름차순으로 정렬합니다. `rank`는 `discoveredCatCount` 기준 공동 순위(예: `1, 1, 3`)입니다.
+- `byUploadCount`: `uploadCount` 내림차순, 동점 시 `discoveredCatCount` 내림차순, 이어서 `userId` 오름차순으로 정렬합니다. `rank`는 `uploadCount` 기준 공동 순위(예: `1, 1, 3`)입니다.
+
+```json
+{
+  "byDiscoveredCats": [
+    {
+      "rank": 1,
+      "userId": 2,
+      "nickname": "도감왕",
+      "discoveredCatCount": 22,
+      "uploadCount": 31
+    },
+    {
+      "rank": 2,
+      "userId": 1,
+      "nickname": "캠퍼스 산책자",
+      "discoveredCatCount": 13,
+      "uploadCount": 40
+    }
+  ],
+  "byUploadCount": [
+    {
+      "rank": 1,
+      "userId": 1,
+      "nickname": "캠퍼스 산책자",
+      "discoveredCatCount": 13,
+      "uploadCount": 40
+    },
+    {
+      "rank": 2,
+      "userId": 2,
+      "nickname": "도감왕",
+      "discoveredCatCount": 22,
+      "uploadCount": 31
+    }
+  ]
+}
+```
 
 ## 캠퍼스 구역
 
@@ -306,7 +354,7 @@ HTTP `200`과 함께 각 구역의 `locationId`, `name`, 다각형 경계 좌표
 | `5` | `DATABASE_SAVE_FAILED` | `500` | `POST /api/v1/image/upload` | 이미지 메타데이터를 SQLite에 저장하지 못함 |
 | `5` | `DATABASE_SAVE_FAILED` | `500` | `POST /api/v1/auth/signup` | 신규 사용자 정보를 SQLite에 저장하지 못함 |
 | `6` | `GPS_INACCURATE` | `422` | `POST /api/v1/image/upload` | GPS 오차 거리(`accuracy`)가 10미터를 초과함 |
-| `7` | `DATABASE_READ_FAILED` | `500` | `GET /api/v1/image/list`, `GET /api/v1/encyclopedia/list`, `GET /api/v1/encyclopedia/{imageId}` | 목록 또는 도감 조회에 필요한 데이터를 SQLite에서 읽지 못함 |
+| `7` | `DATABASE_READ_FAILED` | `500` | `GET /api/v1/image/list`, `GET /api/v1/encyclopedia/list`, `GET /api/v1/encyclopedia/{imageId}`, `GET /api/v1/ranking/list` | 목록, 도감 또는 랭킹 조회에 필요한 데이터를 SQLite에서 읽지 못함 |
 | `7` | `DATABASE_READ_FAILED` | `500` | `POST /api/v1/image/upload` | AI가 판별한 개체의 등록 여부를 SQLite에서 확인하지 못함 |
 | `7` | `DATABASE_READ_FAILED` | `500` | `POST /api/v1/auth/google`, 인증 필요 API 공통 | 사용자 정보를 SQLite에서 읽지 못함 |
 | `7` | `DATABASE_READ_FAILED` | `500` | `GET /api/v1/image/content/{imageId}` | 이미지 파일 경로를 SQLite에서 읽지 못함 |

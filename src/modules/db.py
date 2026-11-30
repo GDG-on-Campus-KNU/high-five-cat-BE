@@ -16,6 +16,7 @@ from sqlalchemy import (
     event,
     func,
     select,
+    update,
 )
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -46,6 +47,8 @@ class User(Base):
     google_sub: Mapped[str] = mapped_column(unique=True)
     email: Mapped[str]
     nickname: Mapped[str] = mapped_column(Text(collation="NOCASE"), unique=True)
+    discovered_cat_count: Mapped[int] = mapped_column(default=0, server_default="0")
+    upload_count: Mapped[int] = mapped_column(default=0, server_default="0")
     created_at: Mapped[int] = mapped_column(default=now)
 
     __table_args__ = (
@@ -53,6 +56,8 @@ class User(Base):
             "nickname = trim(nickname) AND length(nickname) BETWEEN 2 AND 20",
             name="ck_users_nickname",
         ),
+        Index("idx_users_discovered_cat_count", "discovered_cat_count", "upload_count", "id"),
+        Index("idx_users_upload_count", "upload_count", "discovered_cat_count", "id"),
         {"sqlite_strict": True},
     )
 
@@ -133,6 +138,44 @@ def _migrate_nullable_image_user_id(connection) -> None:
     connection.exec_driver_sql("CREATE INDEX idx_images_user_cat ON images (user_id, cat_id)")
 
 
+def _migrate_user_ranking_counts(connection) -> None:
+    """기존 DB의 users 테이블에 랭킹 집계 컬럼이 없으면 추가하고 기존 images 기록으로 채운다."""
+    columns = {row[1] for row in connection.exec_driver_sql("PRAGMA table_info(users)")}
+    migrated = False
+    if "discovered_cat_count" not in columns:
+        connection.exec_driver_sql(
+            "ALTER TABLE users ADD COLUMN discovered_cat_count INTEGER NOT NULL DEFAULT 0"
+        )
+        migrated = True
+    if "upload_count" not in columns:
+        connection.exec_driver_sql(
+            "ALTER TABLE users ADD COLUMN upload_count INTEGER NOT NULL DEFAULT 0"
+        )
+        migrated = True
+
+    if migrated:
+        connection.exec_driver_sql(
+            """
+            UPDATE users
+            SET
+                discovered_cat_count = (
+                    SELECT COUNT(DISTINCT cat_id) FROM images WHERE images.user_id = users.id
+                ),
+                upload_count = (
+                    SELECT COUNT(*) FROM images WHERE images.user_id = users.id
+                )
+            """
+        )
+        connection.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS idx_users_discovered_cat_count "
+            "ON users (discovered_cat_count, upload_count, id)"
+        )
+        connection.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS idx_users_upload_count "
+            "ON users (upload_count, discovered_cat_count, id)"
+        )
+
+
 def db_init(db_path: Path = DB_PATH) -> bool:
     global _engine, _session_factory
 
@@ -147,6 +190,7 @@ def db_init(db_path: Path = DB_PATH) -> bool:
         with engine.begin() as connection:
             Base.metadata.create_all(connection)
             _migrate_nullable_image_user_id(connection)
+            _migrate_user_ranking_counts(connection)
             seed_cats = insert(Cat)
             connection.execute(
                 seed_cats.on_conflict_do_update(
@@ -265,7 +309,19 @@ def db_save_image(
     )
     try:
         with _session() as session, session.begin():
+            already_discovered = (
+                user_id is not None
+                and session.scalar(
+                    select(1).where(Image.user_id == user_id, Image.cat_id == cat_id).limit(1)
+                )
+                is not None
+            )
             session.add(image)
+            if user_id is not None:
+                values = {"upload_count": User.upload_count + 1}
+                if not already_discovered:
+                    values["discovered_cat_count"] = User.discovered_cat_count + 1
+                session.execute(update(User).where(User.id == user_id).values(**values))
 
     except SQLAlchemyError:
         logger.exception("Failed to save image metadata")
@@ -345,12 +401,15 @@ _ENCYCLOPEDIA_IMAGE_PATH = (
 )
 _LIST_ENCYCLOPEDIA = (
     select(
-        _images.cat_id, _cats.cat_name, _cats.species,
+        _cats.cat_id, _cats.cat_name, _cats.species,
         _images.id, _images.uploaded_at, _images.location_id,
     )
-    .join(Cat.__table__, _images.cat_id == _cats.cat_id)
-    .where(_images.user_id == bindparam("user_id"))
-    .order_by(_images.cat_id, _images.uploaded_at.desc(), _images.id.desc())
+    .select_from(Cat.__table__)
+    .outerjoin(
+        Image.__table__,
+        (_images.cat_id == _cats.cat_id) & (_images.user_id == bindparam("user_id")),
+    )
+    .order_by(_cats.cat_id, _images.uploaded_at.desc(), _images.id.desc())
 )
 
 
@@ -359,10 +418,37 @@ def db_get_encyclopedia_image_path(image_id: int, user_id: int) -> str | None:
         return session.scalar(_ENCYCLOPEDIA_IMAGE_PATH, {"image_id": image_id, "user_id": user_id})
 
 
-def db_list_encyclopedia(user_id: int) -> list[tuple[int, str, str, int, int, int]]:
-    """내 도감 목록: 내가 찍은 사진과 그 사진의 정식 등록 고양이.
+def db_list_encyclopedia(
+    user_id: int,
+) -> list[tuple[int, str, str, int | None, int | None, int | None]]:
+    """내 도감 목록: 정식 등록 고양이 전체와 내가 찍은 사진 (미발견 고양이 포함).
 
     고양이 ID 오름차순, 같은 고양이 안에서는 최신 사진부터 (시각이 같으면 사진 ID가 큰 것부터).
     """
     with _session() as session:
         return [tuple(row) for row in session.execute(_LIST_ENCYCLOPEDIA, {"user_id": user_id})]
+
+
+_users = User.__table__.c
+_LIST_RANKING_BY_DISCOVERED = (
+    select(_users.id, _users.nickname, _users.discovered_cat_count, _users.upload_count)
+    .order_by(_users.discovered_cat_count.desc(), _users.upload_count.desc(), _users.id.asc())
+)
+_LIST_RANKING_BY_UPLOADS = (
+    select(_users.id, _users.nickname, _users.discovered_cat_count, _users.upload_count)
+    .order_by(_users.upload_count.desc(), _users.discovered_cat_count.desc(), _users.id.asc())
+)
+
+
+def db_list_rankings() -> (
+    tuple[list[tuple[int, str, int, int]], list[tuple[int, str, int, int]]] | None
+):
+    """전체 계정 랭킹을 (도감 달성도순, 누적 업로드 횟수순)으로 반환한다."""
+    try:
+        with _session() as session:
+            by_discovered = [tuple(row) for row in session.execute(_LIST_RANKING_BY_DISCOVERED)]
+            by_uploads = [tuple(row) for row in session.execute(_LIST_RANKING_BY_UPLOADS)]
+            return by_discovered, by_uploads
+    except SQLAlchemyError:
+        logger.exception("Failed to list rankings")
+        return None
