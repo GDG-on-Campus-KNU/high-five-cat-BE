@@ -2,10 +2,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, File, Form, Path, Request, Response, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
-from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.exceptions import HTTPException
 
 from ..config import AI_MIN_PROBABILITY, GPS_ACCURACY_THRESHOLD, RECENT_IMAGE_WINDOW_SECONDS, StatusCode
 from ..modules import area, db, image, recognition
@@ -14,16 +15,28 @@ from .auth import CurrentUser
 router = APIRouter(prefix="/image")
 
 
+def image_invalid_upload_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        content={"code": StatusCode.INVALID_UPLOAD.value},
+    )
+
+
 async def image_request_validation_handler(request: Request, exc: RequestValidationError) -> Response:
     if request.scope.get("endpoint") is image_upload:
-        return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            content={"code": StatusCode.INVALID_UPLOAD.value},
-        )
+        return image_invalid_upload_response()
     return await request_validation_exception_handler(request, exc)
 
 
+async def image_upload_http_exception_handler(request: Request, exc: HTTPException) -> Response:
+    if request.scope.get("endpoint") is image_upload and exc.status_code == status.HTTP_400_BAD_REQUEST:
+        return image_invalid_upload_response()
+    return await http_exception_handler(request, exc)
+
+
 class ImageUploadMetadata(BaseModel):
+    model_config = ConfigDict(strict=True, allow_inf_nan=False)
+
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     accuracy: float = Field(ge=0)
@@ -65,10 +78,7 @@ async def image_upload(
     uploaded_at = db.now()
     parsed = image_parse_metadata(metadata)
     if parsed is None or upload is None:
-        return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            content={"code": StatusCode.INVALID_UPLOAD.value},
-        )
+        return image_invalid_upload_response()
 
     if parsed.accuracy > GPS_ACCURACY_THRESHOLD:
         return JSONResponse(
@@ -80,10 +90,7 @@ async def image_upload(
         normalized = await run_in_threadpool(image.image_normalize, upload.file, upload.filename)
     await upload.close()
     if normalized is None:
-        return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            content={"code": StatusCode.INVALID_UPLOAD.value},
-        )
+        return image_invalid_upload_response()
 
     location_id = area.area_check_location(parsed.latitude, parsed.longitude)
     if location_id is None:

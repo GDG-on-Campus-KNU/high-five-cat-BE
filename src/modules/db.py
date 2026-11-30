@@ -175,8 +175,12 @@ def db_get_user(user_id: int) -> User | None:
 def db_create_user(google_sub: str, email: str, nickname: str) -> User | StatusCode:
     """닉네임 제출 시 호출 (임시 가입 토큰에서 google_sub, email을 꺼내서
     """
+    nickname = nickname.strip()
+    if not 2 <= len(nickname) <= 20:
+        return StatusCode.INVALID_NICKNAME
+
     with _session() as session:
-        user = User(google_sub=google_sub, email=email, nickname=nickname.strip())
+        user = User(google_sub=google_sub, email=email, nickname=nickname)
         session.add(user)
         try:
             session.commit()
@@ -187,7 +191,7 @@ def db_create_user(google_sub: str, email: str, nickname: str) -> User | StatusC
             if existing is not None:
                 return existing
 
-            if session.scalar(select(User.id).where(User.nickname == nickname.strip())):
+            if session.scalar(select(User.id).where(User.nickname == nickname)):
                 return StatusCode.NICKNAME_DUPLICATED
 
             return StatusCode.INVALID_NICKNAME

@@ -184,6 +184,20 @@ def test_signup_errors(client):
         assert (response.status_code, response.json()) == (http_status, {"code": code})
 
 
+def test_reused_signup_token_still_requires_valid_nickname(client):
+    token = auth.auth_create_signup_token("google-sub-a", "a@knu.ac.kr")
+    signup_url = "/api/v1/auth/signup"
+    first = client.post(signup_url, json={"signupToken": token, "nickname": "냥집사"})
+    assert first.status_code == 200
+
+    invalid = client.post(signup_url, json={"signupToken": token, "nickname": "  x  "})
+    assert (invalid.status_code, invalid.json()) == (422, {"code": StatusCode.INVALID_NICKNAME})
+
+    repeated = client.post(signup_url, json={"signupToken": token, "nickname": "다른 닉네임"})
+    assert repeated.status_code == 200
+    assert repeated.json()["user"] == first.json()["user"]
+
+
 @pytest.mark.parametrize(
     "authorization",
     [

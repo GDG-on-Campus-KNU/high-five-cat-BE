@@ -83,6 +83,11 @@ def test_upload_requires_login(client, image_dirs, campus):
         '{"latitude": 91, "longitude": 128.6, "accuracy": 5.0}',
         '{"latitude": 35.89, "longitude": 128.6}',
         '{"latitude": 35.89, "longitude": 128.6, "accuracy": -1}',
+        '{"latitude": "35.89", "longitude": 128.6, "accuracy": 8}',
+        '{"latitude": 35.89, "longitude": "128.6", "accuracy": 8}',
+        '{"latitude": 35.89, "longitude": 128.6, "accuracy": "8"}',
+        '{"latitude": 35.89, "longitude": 128.6, "accuracy": true}',
+        '{"latitude": 35.89, "longitude": 128.6, "accuracy": 1e999}',
     ],
 )
 def test_parse_metadata_rejects_invalid_values(metadata):
@@ -95,6 +100,20 @@ def test_invalid_metadata_is_422_code_1(client, image_dirs, me, metadata):
 
     assert response.status_code == 422
     assert response.json() == {"code": 1}
+    assert_nothing_saved(image_dirs)
+
+
+def test_multipart_without_boundary_is_422_code_1(client, image_dirs, me):
+    response = client.post(
+        URL,
+        headers={
+            "Authorization": f"Bearer {auth.auth_create_access_token(me.id)}",
+            "Content-Type": "multipart/form-data",
+        },
+        content=b"missing boundary",
+    )
+
+    assert (response.status_code, response.json()) == (422, {"code": 1})
     assert_nothing_saved(image_dirs)
 
 

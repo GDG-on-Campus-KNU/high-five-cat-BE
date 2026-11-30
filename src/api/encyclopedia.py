@@ -1,6 +1,7 @@
 import logging
+from typing import Annotated
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Path, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -43,8 +44,8 @@ def encyclopedia_list(user: CurrentUser):
     return list(entries.values())
 
 
-@router.get("/{image_id}", response_class=Response)
-def encyclopedia_image(image_id: str, user: CurrentUser):
+@router.get("/{imageId}", response_class=Response)
+def encyclopedia_image(image_id: Annotated[str, Path(alias="imageId")], user: CurrentUser):
     try:
         parsed_id = int(image_id)
 
