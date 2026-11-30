@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from contextlib import closing
 from uuid import uuid4
@@ -5,7 +6,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select, update
 
-from src.config import StatusCode
+from src.config import CAT_CATALOG, StatusCode, load_cat_catalog
 from src.modules import db
 
 
@@ -54,17 +55,27 @@ def test_tables_are_strict_and_foreign_keys_on(database):
         assert session.connection().exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
 
 
-def test_init_seeds_five_cats_and_preserves_existing_names(database):
+def test_init_applies_catalog_names_to_existing_cats(database, tmp_path, monkeypatch):
     stmt = select(db.Cat.cat_id, db.Cat.cat_name, db.Cat.species).order_by(db.Cat.cat_id)
-    expected = [(cat_id, f"고양이{cat_id}", "고양이") for cat_id in range(1, 6)]
-    with db._session() as session, session.begin():
-        assert session.execute(stmt).all() == expected
-        session.get(db.Cat, 1).cat_name = "치즈"
-
-    assert db.db_init(database)
-    expected[0] = (1, "치즈", "고양이")
+    expected = [(cat_id, name, "고양이") for cat_id, name in sorted(CAT_CATALOG.items())]
     with db._session() as session:
         assert session.execute(stmt).all() == expected
+    photo = make_image(make_user(), cat_id=1)
+
+    edited_names = {**CAT_CATALOG, 1: "새 이름"}
+    edited_catalog = tmp_path / "cats.json"
+    edited_catalog.write_text(
+        json.dumps([{"animalId": cat_id, "name": name} for cat_id, name in edited_names.items()]),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(db, "CAT_CATALOG", load_cat_catalog(edited_catalog))
+
+    assert db.db_init(database)
+    with db._session() as session:
+        assert session.execute(stmt).all() == [
+            (cat_id, name, "고양이") for cat_id, name in sorted(edited_names.items())
+        ]
+    assert db.db_get_image(photo.id).cat_id == 1
 
 
 # ── 사용자 ─────────────────────────────────────────────
@@ -142,7 +153,7 @@ def test_many_images_point_to_one_cat():
         cat = session.get(db.Cat, 2)
         cat_ids = {session.get(db.Image, image.id).cat_id for image in images}
 
-    assert (cat.cat_name, cat.species) == ("고양이2", "고양이")
+    assert (cat.cat_name, cat.species) == (CAT_CATALOG[2], "고양이")
     assert cat_ids == {2}
 
 

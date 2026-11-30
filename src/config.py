@@ -1,3 +1,4 @@
+import json
 from enum import IntEnum
 from math import isfinite
 from os import environ
@@ -30,13 +31,40 @@ ACCESS_TOKEN_TTL = 60 * 60 * 24 * 7
 SIGNUP_TOKEN_TTL = 60 * 10  
 
 UINT32_MAX = 2 ** 32 - 1
+CAT_CATALOG_PATH = PROJECT_DIR / "resources" / "cats.json"
+
+
+def load_cat_catalog(path: Path) -> dict[int, str]:
+    with path.open(encoding="utf-8") as file:
+        entries = json.load(file)
+
+    if not isinstance(entries, list) or not entries:
+        raise ValueError(f"Expected a nonempty cat list in {path}")
+
+    catalog = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ValueError(f"Expected an object for each cat in {path}")
+        animal_id = entry.get("animalId")
+        name = entry.get("name")
+        if type(animal_id) is not int or not 0 <= animal_id <= UINT32_MAX or animal_id in catalog:
+            raise ValueError(f"Invalid or duplicate animalId in {path}: {animal_id!r}")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError(f"Missing name for animalId {animal_id} in {path}")
+        catalog[animal_id] = name.strip()
+
+    return catalog
+
+
+CAT_CATALOG = load_cat_catalog(CAT_CATALOG_PATH)
 AI_IDENTIFY_PATH = "/api/v1/identify"
 AI_BASE_URL = environ.get("AI_BASE_URL", "").rstrip("/")
 AI_SERVICE_TOKEN = environ.get("AI_SERVICE_TOKEN", "")
 AI_TIMEOUT_SECONDS = float(environ.get("AI_TIMEOUT_SECONDS", "20"))
 AI_MIN_PROBABILITY = float(environ.get("AI_MIN_PROBABILITY", "0.8"))
-AI_ANIMAL_IDS = frozenset(
-    int(value) for value in environ.get("AI_ANIMAL_IDS", "").split(",") if value.strip()
+_ai_animal_ids = environ.get("AI_ANIMAL_IDS")
+AI_ANIMAL_IDS = frozenset(CAT_CATALOG) if _ai_animal_ids is None else frozenset(
+    int(value) for value in _ai_animal_ids.split(",") if value.strip()
 )
 
 if not isfinite(AI_TIMEOUT_SECONDS) or AI_TIMEOUT_SECONDS <= 0:

@@ -11,6 +11,7 @@ from mocks import ai_server
 from src import main
 from src.api import encyclopedia as encyclopedia_api
 from src.api import image as image_api
+from src.config import CAT_CATALOG
 from src.modules import auth, db, image, recognition
 
 class FakeAI:
@@ -46,7 +47,7 @@ def image_dirs(tmp_path, monkeypatch):
 @pytest.fixture
 def fake_ai(monkeypatch):
     token = "test-ai-token"
-    animal_ids = frozenset({1, 2, 3, 4, 5})
+    animal_ids = frozenset(CAT_CATALOG)
     min_probability = 0.8
     monkeypatch.setattr(recognition, "AI_BASE_URL", "https://fake-ai.test")
     monkeypatch.setattr(recognition, "AI_SERVICE_TOKEN", token)

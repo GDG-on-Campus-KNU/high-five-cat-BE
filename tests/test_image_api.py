@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from PIL import Image
 
 from mocks import ai_server
-from src.config import StatusCode
+from src.config import CAT_CATALOG, StatusCode
 from src.modules import auth, db, image, recognition
 
 
@@ -120,7 +120,11 @@ def test_concurrent_image_lists_wait_before_borrowing_a_thread(backend_app, monk
 
 
 def test_signup_upload_and_read_public_and_personal_photos(client, monkeypatch):
-    monkeypatch.setattr(ai_server, "choice", lambda ids: ids[-1])
+    def choose_cat(ids):
+        assert 6 in ids
+        return 6
+
+    monkeypatch.setattr(ai_server, "choice", choose_cat)
     monkeypatch.setattr(ai_server, "uniform", lambda lower, upper: lower)
     monkeypatch.setattr(
         auth.id_token,
@@ -151,7 +155,7 @@ def test_signup_upload_and_read_public_and_personal_photos(client, monkeypatch):
     assert len(items) == 1
     row = db.db_get_image(uploaded["imageId"])
     assert row is not None
-    assert uploaded == {"code": StatusCode.SUCCESS, "imageId": row.id, "animalId": 5}
+    assert uploaded == {"code": StatusCode.SUCCESS, "imageId": row.id, "animalId": 6}
     assert row.user_id == signup.json()["user"]["id"]
     assert row.cat_id == uploaded["animalId"]
     assert row.ai_score == 0.8
@@ -171,7 +175,7 @@ def test_signup_upload_and_read_public_and_personal_photos(client, monkeypatch):
     assert own_list.json() == [
         {
             "animalId": row.cat_id,
-            "name": "고양이5",
+            "name": CAT_CATALOG[6],
             "species": "고양이",
             "photos": [
                 {"imageId": row.id, "uploadedAt": row.uploaded_at, "locationId": row.location_id}

@@ -20,7 +20,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
-from ..config import DB_PATH, StatusCode
+from ..config import CAT_CATALOG, DB_PATH, StatusCode
 
 logger = logging.getLogger(__name__)
 
@@ -113,12 +113,15 @@ def db_init(db_path: Path = DB_PATH) -> bool:
 
         with engine.begin() as connection:
             Base.metadata.create_all(connection)
-            seed_cats = insert(Cat).on_conflict_do_nothing(index_elements=[Cat.cat_id])
+            seed_cats = insert(Cat)
             connection.execute(
-                seed_cats,
+                seed_cats.on_conflict_do_update(
+                    index_elements=[Cat.cat_id],
+                    set_={"cat_name": seed_cats.excluded.cat_name},
+                ),
                 [
-                    {"cat_id": cat_id, "cat_name": f"고양이{cat_id}", "species": "고양이"}
-                    for cat_id in range(1, 6)
+                    {"cat_id": cat_id, "cat_name": name, "species": "고양이"}
+                    for cat_id, name in CAT_CATALOG.items()
                 ],
             )
 
@@ -150,7 +153,7 @@ def db_verify_reference_ids(
         missing_locations = used_locations - set(location_ids)
 
         missing_cats: set[int] = set()
-        # cat_ids가 None이면 고양이 검사는 건너뛴다 (cats.json이 생기기 전)
+        # cat_ids를 전달한 호출에만 해당 목록의 고양이 ID를 검사한다.
         if cat_ids is not None:
             used_cats = set(session.scalars(select(Image.cat_id).distinct()))
             missing_cats = used_cats - set(cat_ids)
