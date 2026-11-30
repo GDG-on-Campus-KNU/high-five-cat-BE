@@ -1,11 +1,15 @@
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, File, Form, Response, UploadFile, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 
 from ..config import GPS_ACCURACY_THRESHOLD, StatusCode
 from ..modules import area, db, image, recognition
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/image")
 UINT32_MAX = 2 ** 32 - 1
@@ -28,16 +32,20 @@ def image_parse_metadata(metadata: str) -> ImageUploadMetadata | None:
 
 @router.get("/list")
 def image_list():
-    rows = db.db_list_images()
-    if rows is None:
+    try:
+        rows = db.db_list_recent_images(0)
+
+    except SQLAlchemyError:
+        logger.exception("Failed to list images")
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"code": StatusCode.DATABASE_READ_FAILED.value},
         )
 
+    # db는 최신순으로 주므로, 스펙 예시처럼 오래된 사진부터 보내도록 뒤집는다.
     return [
-        {"id": image_id, "capturedAt": captured_at, "locationId": location_id}
-        for image_id, captured_at, location_id in rows
+        {"id": photo.id, "uploadedAt": photo.uploaded_at, "locationId": photo.location_id}
+        for photo, _nickname in reversed(rows)
     ]
 
 
