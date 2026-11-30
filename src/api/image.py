@@ -8,18 +8,17 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from ..config import GPS_ACCURACY_THRESHOLD, StatusCode
 from ..modules import area, db, image, recognition
+from .auth import CurrentUser
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/image")
-UINT32_MAX = 2 ** 32 - 1
 
 
 class ImageUploadMetadata(BaseModel):
     latitude: float = Field(ge=-90, le=90)
     longitude: float = Field(ge=-180, le=180)
     accuracy: float = Field(ge=0)
-    captured_at: int = Field(alias="capturedAt", ge=0, le=UINT32_MAX)
 
 
 def image_parse_metadata(metadata: str) -> ImageUploadMetadata | None:
@@ -51,6 +50,7 @@ def image_list():
 
 @router.post("/upload")
 def image_upload(
+    user: CurrentUser,
     metadata: Annotated[str, Form()] = "",
     upload: Annotated[UploadFile | None, File(alias="image")] = None,
 ):
@@ -87,15 +87,23 @@ def image_upload(
             content={"code": StatusCode.RECOGNITION_FAILED.value},
         )
 
-    image_path = image.image_save(normalized)
-    if image_path is None:
+    file_name = image.image_save(normalized)
+    if file_name is None:
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"code": StatusCode.IMAGE_SAVE_FAILED.value},
         )
 
-    if not db.db_save_image(location_id, image_path, parsed.captured_at):
-        image.image_delete(image_path)
+    # TODO: AI 개체 인식을 연동하면 인식된 고양이 ID와 확률을 cat_id, ai_score에 넣는다.
+    saved = db.db_save_image(
+        user_id=user.id,
+        location_id=location_id,
+        file_name=file_name,
+        cat_id=None,
+        ai_score=None,
+    )
+    if saved is None:
+        image.image_delete(file_name)
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"code": StatusCode.DATABASE_SAVE_FAILED.value},
