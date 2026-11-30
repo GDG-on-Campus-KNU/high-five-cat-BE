@@ -293,6 +293,16 @@ def db_list_cat_images(user_id: int, cat_id: int) -> list[Image]:
         return list(session.scalars(stmt))
 
 
+def db_get_encyclopedia_image(image_id: int, user_id: int) -> Image | None:
+    stmt = (
+        select(Image)
+        .join(Cat, Image.cat_id == Cat.cat_id)
+        .where(Image.id == image_id, Image.user_id == user_id)
+    )
+    with _session() as session:
+        return session.scalar(stmt)
+
+
 def db_list_encyclopedia(user_id: int) -> list[tuple[Cat, Image]]:
     """내 도감 목록: 내가 찍은 사진과 그 사진의 정식 등록 고양이.
 

@@ -58,7 +58,7 @@ def encyclopedia_image(image_id: str, user: CurrentUser):
         )
 
     try:
-        row = db.db_get_image(parsed_id)
+        row = db.db_get_encyclopedia_image(parsed_id, user.id)
 
     except OverflowError:
         row = None
@@ -70,8 +70,7 @@ def encyclopedia_image(image_id: str, user: CurrentUser):
             content={"code": StatusCode.DATABASE_READ_FAILED.value},
         )
 
-    # 내 사진이면서 정식 등록 고양이와 연결된 사진만 내 도감에 보인다.
-    if row is None or row.user_id != user.id or row.cat_id is None:
+    if row is None:
         return JSONResponse(
             status_code=status.HTTP_404_NOT_FOUND,
             content={"code": StatusCode.IMAGE_NOT_FOUND.value},

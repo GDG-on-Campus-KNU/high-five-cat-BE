@@ -1,15 +1,18 @@
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import SQLAlchemyError
 
 from ..config import StatusCode
 from ..modules import auth, db
 
 router = APIRouter(prefix="/auth")
 bearer = HTTPBearer(auto_error=False)
+logger = logging.getLogger(__name__)
 
 AUTH_HTTP_STATUS = {
     StatusCode.INVALID_GOOGLE_TOKEN: status.HTTP_401_UNAUTHORIZED,
@@ -34,6 +37,20 @@ class UnauthorizedError(Exception):
     pass
 
 
+class AuthDatabaseError(Exception):
+    def __init__(self, code: StatusCode):
+        super().__init__(code)
+        self.code = code
+
+
+def auth_database_error_handler(_request: Request, exc: AuthDatabaseError) -> JSONResponse:
+    logger.error("Authentication database operation failed", exc_info=exc.__cause__)
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"code": exc.code.value},
+    )
+
+
 def auth_unauthorized_handler(_request: Request, _exc: UnauthorizedError) -> JSONResponse:
     return JSONResponse(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -47,8 +64,11 @@ def auth_current_user(
 ) -> db.User:
     """로그인이 필요한 API에서 `user: CurrentUser`로 받아 쓴다."""
     user_id = auth.auth_verify_access_token(credentials.credentials) if credentials else None
-    # 토큰이 유효해도 유저가 지워졌으면 거절
-    user = db.db_get_user(user_id) if user_id is not None else None
+    try:
+        user = db.db_get_user(user_id) if user_id is not None else None
+    except SQLAlchemyError as error:
+        raise AuthDatabaseError(StatusCode.DATABASE_READ_FAILED) from error
+
     if user is None:
         raise UnauthorizedError
 
@@ -83,7 +103,11 @@ def auth_google_login(body: GoogleLoginRequest):
         return auth_error(result)
 
     google_sub, email = result
-    user = db.db_get_user_by_google_sub(google_sub)
+    try:
+        user = db.db_get_user_by_google_sub(google_sub)
+    except SQLAlchemyError as error:
+        raise AuthDatabaseError(StatusCode.DATABASE_READ_FAILED) from error
+
     if user is not None:
         return auth_login_response(user)
 
@@ -101,7 +125,11 @@ def auth_signup(body: SignupRequest):
         return auth_error(StatusCode.INVALID_SIGNUP_TOKEN)
 
     google_sub, email = identity
-    user = db.db_create_user(google_sub, email, body.nickname)
+    try:
+        user = db.db_create_user(google_sub, email, body.nickname)
+    except SQLAlchemyError as error:
+        raise AuthDatabaseError(StatusCode.DATABASE_SAVE_FAILED) from error
+
     if isinstance(user, StatusCode):
         return auth_error(user)
 

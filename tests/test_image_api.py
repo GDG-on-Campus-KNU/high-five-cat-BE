@@ -8,6 +8,7 @@ import pytest
 from anyio.to_thread import current_default_thread_limiter
 from fastapi.testclient import TestClient
 from PIL import Image
+from sqlalchemy.exc import OperationalError
 
 from mocks import ai_server
 from src import main
@@ -191,6 +192,39 @@ def test_upload_cleans_up_the_file_when_saving_metadata_fails(client, headers, m
     assert (response.status_code, response.json()) == (500, {"code": StatusCode.DATABASE_SAVE_FAILED})
     assert list(image.IMAGE_DIR.glob("*.jpg")) == []
     assert client.get("/api/v1/image/list").json() == []
+
+
+def test_upload_rejects_a_text_image_field_with_code_1(client, headers):
+    response = client.post(
+        "/api/v1/image/upload", headers=headers, files={"image": (None, "not a file")}
+    )
+    assert (response.status_code, response.json()) == (422, {"code": StatusCode.INVALID_UPLOAD})
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "operation", "code"),
+    [
+        ("POST", "/auth/google", "db_get_user_by_google_sub", StatusCode.DATABASE_READ_FAILED),
+        ("POST", "/auth/signup", "db_create_user", StatusCode.DATABASE_SAVE_FAILED),
+        ("GET", "/auth/me", "db_get_user", StatusCode.DATABASE_READ_FAILED),
+        ("GET", "/encyclopedia/list", "db_get_user", StatusCode.DATABASE_READ_FAILED),
+    ],
+)
+def test_auth_database_failure_returns_json(client, headers, monkeypatch, method, path, operation, code):
+    def broken(*_args):
+        raise OperationalError("SQL", {}, OSError("disk I/O error"))
+
+    monkeypatch.setattr(db, operation, broken)
+    monkeypatch.setattr(auth, "auth_verify_google_token", lambda _: ("google-sub", "cat@knu.ac.kr"))
+    bodies = {
+        "/auth/google": {"credential": "google-token"},
+        "/auth/signup": {
+            "signupToken": auth.auth_create_signup_token("new-sub", "new@knu.ac.kr"),
+            "nickname": "신규 사용자",
+        },
+    }
+    response = client.request(method, f"/api/v1{path}", headers=headers, json=bodies.get(path))
+    assert (response.status_code, response.json()) == (500, {"code": code})
 
 
 @pytest.mark.parametrize(

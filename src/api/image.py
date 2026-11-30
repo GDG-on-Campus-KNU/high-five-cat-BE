@@ -2,6 +2,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
@@ -10,6 +12,15 @@ from ..modules import area, db, image, recognition
 from .auth import CurrentUser
 
 router = APIRouter(prefix="/image")
+
+
+async def image_request_validation_handler(request: Request, exc: RequestValidationError) -> Response:
+    if request.scope.get("endpoint") is image_upload:
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            content={"code": StatusCode.INVALID_UPLOAD.value},
+        )
+    return await request_validation_exception_handler(request, exc)
 
 
 class ImageUploadMetadata(BaseModel):
@@ -169,8 +180,13 @@ def image_content(id: str):
 
     result = image.image_content(image_id, since=db.now() - RECENT_IMAGE_WINDOW_SECONDS)
     if isinstance(result, StatusCode):
+        http_status = (
+            status.HTTP_500_INTERNAL_SERVER_ERROR
+            if result == StatusCode.DATABASE_READ_FAILED
+            else status.HTTP_404_NOT_FOUND
+        )
         return JSONResponse(
-            status_code=status.HTTP_404_NOT_FOUND,
+            status_code=http_status,
             content={"code": result.value},
         )
 

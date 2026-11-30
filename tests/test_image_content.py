@@ -105,12 +105,12 @@ def test_unreadable_file_is_404_code_10(client, image_dir):
     assert response.json() == {"code": 10}
 
 
-def test_database_failure_is_404_code_7(client, image_dir, monkeypatch):
+def test_database_failure_is_500_code_7(client, image_dir, monkeypatch):
     def broken():
         raise OperationalError("SELECT", {}, Exception("disk I/O error"))
 
     monkeypatch.setattr(db, "_session", broken)
     response = client.get(url(1))
 
-    assert response.status_code == 404
+    assert response.status_code == 500
     assert response.json() == {"code": 7}

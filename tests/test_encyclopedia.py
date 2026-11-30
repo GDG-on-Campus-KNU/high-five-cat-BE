@@ -1,3 +1,5 @@
+import sqlite3
+from contextlib import closing
 from uuid import uuid4
 
 import pytest
@@ -199,14 +201,16 @@ def test_other_users_photo_is_not_found(client, large_dir):
     assert response.json() == {"code": 8}
 
 
-def test_legacy_photo_without_cat_is_not_in_my_encyclopedia(client, large_dir, monkeypatch):
+def test_legacy_photo_without_registered_cat_is_not_in_my_encyclopedia(client, large_dir, tmp_path):
     me = make_user("sub-a", "나야")
     image_id = photo(me, 1, 1000)
     store_large(large_dir, image_id)
-    legacy_photo = db.db_get_image(image_id)
-    legacy_photo.cat_id = None
-    monkeypatch.setattr(db, "db_get_image", lambda _id: legacy_photo)
+    with closing(sqlite3.connect(tmp_path / "test.sqlite3")) as connection, connection:
+        connection.execute("PRAGMA foreign_keys = OFF")
+        connection.execute("UPDATE images SET cat_id = 99 WHERE id = ?", (image_id,))
 
+    listing = client.get(URL, headers=bearer(me))
+    assert (listing.status_code, listing.json()) == (200, [])
     response = client.get(large_url(image_id), headers=bearer(me))
 
     assert response.status_code == 404
@@ -277,10 +281,10 @@ def test_large_image_requires_login(client, large_dir):
 def test_large_image_database_failure_is_500_code_7(client, large_dir, monkeypatch):
     me = make_user("sub-a", "나야")
 
-    def broken(_image_id):
+    def broken(_image_id, _user_id):
         raise OperationalError("SELECT", {}, Exception("disk I/O error"))
 
-    monkeypatch.setattr(db, "db_get_image", broken)
+    monkeypatch.setattr(db, "db_get_encyclopedia_image", broken)
     response = client.get(large_url(1), headers=bearer(me))
 
     assert response.status_code == 500
