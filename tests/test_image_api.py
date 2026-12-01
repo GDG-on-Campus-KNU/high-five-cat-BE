@@ -58,7 +58,13 @@ def test_public_images_expire_after_one_hour(client, monkeypatch):
     listing = client.get("/api/v1/image/list")
     assert listing.status_code == 200
     assert listing.json() == [
-        {"imageId": row.id, "uploadedAt": row.uploaded_at, "locationId": 1}
+        {
+            "imageId": row.id,
+            "uploadedAt": row.uploaded_at,
+            "locationId": 1,
+            "animalId": row.cat_id,
+            "name": CAT_CATALOG[row.cat_id],
+        }
         for row in (same_second, latest, boundary)
     ]
     assert client.get(f"/api/v1/image/content/{boundary.id}").status_code == 200
@@ -221,7 +227,15 @@ def test_signup_upload_and_read_public_and_personal_photos(client, monkeypatch):
     assert row.user_id == signup.json()["user"]["id"]
     assert row.cat_id == uploaded["animalId"]
     assert row.ai_score == 0.8
-    assert items == [{"imageId": row.id, "uploadedAt": row.uploaded_at, "locationId": 1}]
+    assert items == [
+        {
+            "imageId": row.id,
+            "uploadedAt": row.uploaded_at,
+            "locationId": 1,
+            "animalId": 6,
+            "name": CAT_CATALOG[6],
+        }
+    ]
 
     response = client.get(f"/api/v1/image/content/{row.id}")
     assert response.status_code == 200

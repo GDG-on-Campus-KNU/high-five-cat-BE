@@ -338,18 +338,21 @@ def db_get_image(image_id: int) -> Image | None:
 _images = Image.__table__.c
 _cats = Cat.__table__.c
 _LIST_IMAGES = (
-    select(_images.id, _images.uploaded_at, _images.location_id)
+    select(_images.id, _images.uploaded_at, _images.location_id, _images.cat_id, _cats.cat_name)
+    .join(Cat.__table__, _images.cat_id == _cats.cat_id)
     .where(_images.uploaded_at >= bindparam("since"))
     .order_by(_images.uploaded_at.desc(), _images.id.desc())
 )
 
 
-def db_list_images(*, since: int) -> list[tuple[int, int, int]] | None:
+def db_list_images(*, since: int) -> list[tuple[int, int, int, int, str]] | None:
     try:
         with _session() as session:
             return [
-                (image_id, uploaded_at, location_id)
-                for image_id, uploaded_at, location_id in session.execute(_LIST_IMAGES, {"since": since})
+                (image_id, uploaded_at, location_id, cat_id, cat_name)
+                for image_id, uploaded_at, location_id, cat_id, cat_name in session.execute(
+                    _LIST_IMAGES, {"since": since}
+                )
             ]
     except SQLAlchemyError:
         logger.exception("Failed to list images")

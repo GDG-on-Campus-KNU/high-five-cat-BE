@@ -3,6 +3,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy.exc import OperationalError
 
+from src.config import CAT_CATALOG
 from src.modules import db
 
 URL = "/api/v1/image/list"
@@ -44,8 +45,20 @@ def test_lists_recent_photos_newest_first(client):
 
     assert response.status_code == 200
     assert response.json() == [
-        {"imageId": newest, "uploadedAt": 3000, "locationId": 2},
-        {"imageId": middle, "uploadedAt": 2000, "locationId": 3},
+        {
+            "imageId": newest,
+            "uploadedAt": 3000,
+            "locationId": 2,
+            "animalId": 1,
+            "name": CAT_CATALOG[1],
+        },
+        {
+            "imageId": middle,
+            "uploadedAt": 2000,
+            "locationId": 3,
+            "animalId": 1,
+            "name": CAT_CATALOG[1],
+        },
     ]
 
 

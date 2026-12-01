@@ -137,18 +137,24 @@ AI 서버가 콜드 부팅 중이더라도 동일한 업로드 요청 안에서 
 - `imageId` (`u32`): 이미지 조회에 사용하는 고유 ID
 - `uploadedAt` (`u32`): 서버가 업로드 요청을 받은 시각 (UTC Unix 타임스탬프, 초)
 - `locationId` (`u32`): 촬영 좌표가 속한 캠퍼스 구역 ID
+- `animalId` (`u32`): 판별된 도감 개체 ID
+- `name` (`string`): 판별된 개체 이름
 
 ```json
 [
   {
     "imageId": 55,
     "uploadedAt": 1795084300,
-    "locationId": 2
+    "locationId": 2,
+    "animalId": 2,
+    "name": "본관근처냥"
   },
   {
     "imageId": 42,
     "uploadedAt": 1795084200,
-    "locationId": 1
+    "locationId": 1,
+    "animalId": 1,
+    "name": "정문이"
   }
 ]
 ```

@@ -7,6 +7,7 @@ from PIL import Image
 from shapely.geometry import shape
 
 from src.api.image import image_parse_metadata
+from src.config import CAT_CATALOG
 from src.modules import area, auth, db
 
 URL = "/api/v1/image/upload"
@@ -58,7 +59,7 @@ def test_upload_saves_both_image_versions_with_metadata(client, image_dirs, me, 
     after = int(time.time())
 
     assert response.status_code == 200
-    [(image_id, _, _)] = db.db_list_images(since=0)
+    [(image_id, _, _, _, _)] = db.db_list_images(since=0)
     assert response.json() == {"code": 0, "imageId": image_id, "animalId": 1}
     row = db.db_get_image(image_id)
     assert (row.user_id, row.location_id, row.cat_id, row.ai_score) == (me.id, campus["locationId"], 1, 0.95)
@@ -72,7 +73,7 @@ def test_upload_without_login_appears_in_public_list_only(client, image_dirs, me
     response = post(client, None, meta(campus))
 
     assert response.status_code == 200
-    [(image_id, uploaded_at, location_id)] = db.db_list_images(since=0)
+    [(image_id, uploaded_at, location_id, cat_id, cat_name)] = db.db_list_images(since=0)
     assert response.json() == {"code": 0, "imageId": image_id, "animalId": 1}
     row = db.db_get_image(image_id)
     assert (row.user_id, row.location_id, row.cat_id) == (None, campus["locationId"], 1)
@@ -80,7 +81,13 @@ def test_upload_without_login_appears_in_public_list_only(client, image_dirs, me
     public_list = client.get("/api/v1/image/list")
     assert public_list.status_code == 200
     assert public_list.json() == [
-        {"imageId": image_id, "uploadedAt": uploaded_at, "locationId": location_id}
+        {
+            "imageId": image_id,
+            "uploadedAt": uploaded_at,
+            "locationId": location_id,
+            "animalId": cat_id,
+            "name": CAT_CATALOG[1],
+        }
     ]
     assert client.get(f"/api/v1/image/content/{image_id}").status_code == 200
 

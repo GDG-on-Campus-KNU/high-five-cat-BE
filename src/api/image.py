@@ -66,8 +66,14 @@ def _image_list_response() -> JSONResponse:
 
     return JSONResponse(
         [
-            {"imageId": image_id, "uploadedAt": uploaded_at, "locationId": location_id}
-            for image_id, uploaded_at, location_id in rows
+            {
+                "imageId": image_id,
+                "uploadedAt": uploaded_at,
+                "locationId": location_id,
+                "animalId": cat_id,
+                "name": cat_name,
+            }
+            for image_id, uploaded_at, location_id, cat_id, cat_name in rows
         ]
     )
 
