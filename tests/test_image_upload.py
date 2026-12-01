@@ -160,16 +160,16 @@ def test_not_an_image_is_422_code_1(client, image_dirs, me, campus):
     assert_nothing_saved(image_dirs)
 
 
-def test_accuracy_over_10_meters_is_422_code_6(client, image_dirs, me, campus):
-    response = post(client, me, meta(campus, accuracy=10.01))
+def test_accuracy_over_50_meters_is_422_code_6(client, image_dirs, me, campus):
+    response = post(client, me, meta(campus, accuracy=50.01))
 
     assert response.status_code == 422
     assert response.json() == {"code": 6}
     assert_nothing_saved(image_dirs)
 
 
-def test_accuracy_of_exactly_10_meters_is_accepted(client, image_dirs, me, campus):
-    assert post(client, me, meta(campus, accuracy=10.0)).status_code == 200
+def test_accuracy_of_exactly_50_meters_is_accepted(client, image_dirs, me, campus):
+    assert post(client, me, meta(campus, accuracy=50.0)).status_code == 200
 
 
 def test_captured_at_from_old_clients_is_ignored(client, image_dirs, me, campus):

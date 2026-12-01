@@ -84,7 +84,7 @@ HTTP `200`과 함께 현재 로그인한 사용자의 ID와 닉네임을 반환�
 | --- | --- | --- |
 | `latitude` | `f64` | 촬영 위치의 위도 (`-90` 이상 `90` 이하) |
 | `longitude` | `f64` | 촬영 위치의 경도 (`-180` 이상 `180` 이하) |
-| `accuracy` | `f64` | GPS 오차 거리(단위: 미터, 필수, `0` 이상 `10` 이하) |
+| `accuracy` | `f64` | GPS 오차 거리(단위: 미터, 필수, `0` 이상 `50` 이하) |
 
 ```http
 POST /api/v1/image/upload HTTP/1.1
@@ -359,7 +359,7 @@ HTTP `200`과 함께 각 구역의 `locationId`, `name`, 다각형 경계 좌표
 | `4` | `IMAGE_SAVE_FAILED` | `500` | `POST /api/v1/image/upload` | 정규화된 이미지 파일을 서버 스토리지에 저장하지 못함 |
 | `5` | `DATABASE_SAVE_FAILED` | `500` | `POST /api/v1/image/upload` | 이미지 메타데이터를 SQLite에 저장하지 못함 |
 | `5` | `DATABASE_SAVE_FAILED` | `500` | `POST /api/v1/auth/signup` | 신규 사용자 정보를 SQLite에 저장하지 못함 |
-| `6` | `GPS_INACCURATE` | `422` | `POST /api/v1/image/upload` | GPS 오차 거리(`accuracy`)가 10미터를 초과함 |
+| `6` | `GPS_INACCURATE` | `422` | `POST /api/v1/image/upload` | GPS 오차 거리(`accuracy`)가 50미터를 초과함 |
 | `7` | `DATABASE_READ_FAILED` | `500` | `GET /api/v1/image/list`, `GET /api/v1/encyclopedia/list`, `GET /api/v1/encyclopedia/{imageId}`, `GET /api/v1/ranking/list` | 목록, 도감 또는 랭킹 조회에 필요한 데이터를 SQLite에서 읽지 못함 |
 | `7` | `DATABASE_READ_FAILED` | `500` | `POST /api/v1/image/upload` | AI가 판별한 개체의 등록 여부를 SQLite에서 확인하지 못함 |
 | `7` | `DATABASE_READ_FAILED` | `500` | `POST /api/v1/auth/google`, 인증 필요 API 공통 | 사용자 정보를 SQLite에서 읽지 못함 |

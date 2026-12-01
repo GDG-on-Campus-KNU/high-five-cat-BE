@@ -23,7 +23,7 @@ CORS_ORIGINS = tuple(
     if origin.strip()
 )
 # Uploads whose client-reported GPS error radius (meters) exceeds this are rejected.
-GPS_ACCURACY_THRESHOLD = 10.0
+GPS_ACCURACY_THRESHOLD = 50.0
 GOOGLE_CLIENT_ID = environ.get("GOOGLE_CLIENT_ID", "")
 ALLOWED_EMAIL_DOMAIN = "knu.ac.kr"
 AUTH_SECRET = environ.get("CAT_AUTH_SECRET", "")
